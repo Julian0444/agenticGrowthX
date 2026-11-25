@@ -10,6 +10,7 @@ import { getEventDetail, searchEvents } from '../lib/server/dataset-repository';
 import { AgentModelConfigurationError, AgentModelRequestError, AnthropicModelClient, type AnthropicMessage, type AnthropicResponse } from '../lib/server/agents/model-client';
 import { getRoleDefinition } from '../lib/server/agents/roles';
 import type { AgentRuntimeRepository } from '../lib/server/agents/runtime';
+import { PREPARED_DEMO_OVER_BUDGET, overBudgetSponsorshipScenario, type OverBudgetSponsorshipScenario } from '../lib/server/agents/fixtures/demo-scenarios';
 import { closeDatabase } from '@growthx/storage';
 import {
   claimNextTask,
@@ -246,7 +247,7 @@ test('Partnerships reads the persisted reply and queues a Lead replanning task',
   assert.equal(completion.nextTasks?.[0]?.opportunityId, opportunity.id);
 });
 
-test('Lead uses an interpreted over-budget reply to plan provisionally and schedule Producer, not Partnerships again', async () => {
+async function assertOverBudgetReplan(scenario: OverBudgetSponsorshipScenario) {
   const opportunity: WorkspaceOpportunity = {
     id: 'opp_reply_plan', catalogEventId: null, title: 'Demo event', state: 'needs_review', action: 'research', fit: null,
     rationale: 'Awaiting organizer details.', evidenceIds: [], createdAt: '2026-09-28T12:00:00.000Z', updatedAt: '2026-09-28T12:00:00.000Z',
@@ -254,48 +255,75 @@ test('Lead uses an interpreted over-budget reply to plan provisionally and sched
   const inbound: AgentTimelineEvent = {
     id: 'evt_reply_plan', runId: 'run_test', opportunityId: opportunity.id, role: 'system', kind: 'inbound.simulated',
     message: 'A simulated organizer reply was received.',
-    metadata: { messageId: 'demo-reply-plan', message: 'Sponsorship is $5,000; the workshop price is still unknown.', simulated: true },
+    metadata: { messageId: scenario.messageId, message: scenario.replyMessage, simulated: true },
     createdAt: '2026-09-28T12:01:00.000Z',
   };
   const interpreted: AgentTimelineEvent = {
     id: 'evt_reply_interpreted', runId: 'run_test', opportunityId: opportunity.id, role: 'partnerships', kind: 'reply_interpreted',
     message: 'Sponsorship exceeds budget; workshop pricing is unknown.',
-    metadata: { summary: { messageId: 'demo-reply-plan', summary: 'The $5,000 sponsorship exceeds budget; workshop price is unknown.', confirmedFacts: ['$5,000 sponsorship offer'], unknowns: ['workshop price'], simulated: true } },
+    metadata: { summary: { messageId: scenario.messageId, summary: scenario.replySummary, confirmedFacts: scenario.confirmedFacts, unknowns: scenario.unknowns, simulated: true } },
     createdAt: '2026-09-28T12:02:00.000Z',
   };
   const base = claim('lead', opportunity.id);
   const priorPartnerships: AgentTask = {
     ...base.runTasks[0], id: 'task_partnerships_done', assignedRole: 'partnerships', status: 'succeeded',
-    objective: 'Interpret organizer reply.', result: { toolCalls: { replySummaries: [{ messageId: 'demo-reply-plan' }] } },
+    objective: 'Interpret organizer reply.', result: { toolCalls: { replySummaries: [{ messageId: scenario.messageId }] } },
   };
-  const leased = { ...base, opportunity, opportunities: [opportunity], runTasks: [priorPartnerships, base], runEvents: [inbound, interpreted] };
+  const leased = {
+    ...base, brief: { ...brief, budget: String(scenario.budget), currency: scenario.currency },
+    opportunity, opportunities: [opportunity], runTasks: [priorPartnerships, base], runEvents: [inbound, interpreted],
+  };
   const captures = { completed: [] as unknown[] };
   const requests: Array<{ messages: AnthropicMessage[]; tools: unknown[] }> = [];
   const client = scriptedClient([
     response([toolUse('repeat-partnerships', 'createTask', {
       assignedRole: 'partnerships', objective: 'Ask the organizer again for workshop pricing.', opportunityId: null,
-      opportunityCreateIndex: null, inputRefs: ['demo-reply-plan'],
+      opportunityCreateIndex: null, inputRefs: [scenario.messageId],
     })]),
     response([
       toolUse('provisional-plan', 'proposePlan', {
         opportunityId: opportunity.id, action: 'research', state: 'needs_review', fit: null,
-        rationale: 'Provisional: the $5,000 sponsorship exceeds the $2,000 budget; workshop price remains unknown.', evidenceIds: [],
+        rationale: scenario.provisionalRationale, evidenceIds: [],
       }),
       toolUse('producer', 'createTask', {
         assignedRole: 'producer', objective: 'Prepare a private nonbinding concept from the useful organizer reply.', opportunityId: opportunity.id,
-        opportunityCreateIndex: null, inputRefs: ['demo-reply-plan'],
+        opportunityCreateIndex: null, inputRefs: [scenario.messageId],
       }),
     ]),
     response([toolUse('done', 'completeTask', { ...finalInput, nextRecommendedAction: 'produce' })]),
   ], requests);
   await dispatchClaimedTask(leased, { repository: repositoryStub(captures), client });
+  // The amounts reach the Lead through task context (brief and reply), not through its prompt.
+  const taskContext = String(requests[0].messages[0].content);
+  assert.ok(taskContext.includes(`"budget":"${scenario.budget}"`));
+  assert.ok(taskContext.includes(scenario.replySummary));
   const rejectedPartnerships = requests[1].messages.filter(message => message.role === 'user').flatMap(message => Array.isArray(message.content) ? message.content : []);
   assert.ok(rejectedPartnerships.some(block => block.type === 'tool_result' && block.is_error === true && String(block.content).includes('already interpreted the current inbound reply')));
   const completion = captures.completed[0] as { nextTasks?: Array<{ assignedRole: string }>; opportunityUpdate?: { patch?: { rationale?: string } }; runStatus?: string };
   assert.equal(completion.runStatus, 'queued');
   assert.equal(completion.nextTasks?.length, 1);
   assert.equal(completion.nextTasks?.[0]?.assignedRole, 'producer');
+  assert.equal(completion.opportunityUpdate?.patch?.rationale, scenario.provisionalRationale);
   assert.match(completion.opportunityUpdate?.patch?.rationale ?? '', /workshop price remains unknown/i);
+}
+
+test('Lead uses an interpreted over-budget reply to plan provisionally and schedule Producer, not Partnerships again', async () => {
+  await assertOverBudgetReplan(PREPARED_DEMO_OVER_BUDGET);
+});
+
+test('the over-budget replan is not tied to the demo amounts ($8k offer vs $3k budget)', async () => {
+  const scenario = overBudgetSponsorshipScenario({ sponsorshipOffer: 8000, budget: 3000 });
+  assert.match(scenario.provisionalRationale, /\$8,000 sponsorship exceeds the \$3,000 budget/);
+  await assertOverBudgetReplan(scenario);
+});
+
+test('role prompts describe behavior, not demo scenarios', () => {
+  for (const role of ['lead', 'scout', 'partnerships', 'producer'] as const) {
+    const system = getRoleDefinition(role).system;
+    assert.doesNotMatch(system, /\$\s?\d|USD\s?\d|\d[\d,]*\s?(?:USD|dollars)/i, `${role} prompt must not hard-code amounts`);
+  }
+  const lead = getRoleDefinition('lead').system;
+  assert.ok(lead.includes('When a known cost exceeds the budget, mark it over budget and propose alternatives; keep unknown costs unknown.'));
 });
 
 test('Producer may finish without a draft when the assigned opportunity has no grounding evidence', async () => {

@@ -4,6 +4,7 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { Activity, AlertCircle, ArrowDownRight, ArrowRight, Bot, Clock3, LoaderCircle, RefreshCw, Send, Sparkles, Users, WandSparkles } from 'lucide-react';
 import type { ResearchBrief } from '@/lib/contracts/event-gtm';
 import type { AgentRun, EventDraftRecord, InboundReplyInput, StartAgentRunInput, WorkspaceAgentRole, WorkspaceOpportunity, WorkspaceSnapshot } from '@/lib/contracts/agent-workspace';
+import { PREPARED_DEMO_OVER_BUDGET } from '@/lib/server/agents/fixtures/demo-scenarios';
 import { AgentTimeline, displayAgentRole, displayAgentStatus, formatAgentDate } from './agent-timeline';
 import './agent-console.css';
 
@@ -33,8 +34,8 @@ const DEFAULT_ENDPOINTS: AgentConsoleEndpoints = {
 
 const DEMO_REPLY: InboundReplyInput = {
   opportunityId: '',
-  messageId: 'demo-organizer-sponsor-5000-v1',
-  message: 'Thanks for reaching out. Sponsorship is USD 5,000. We can also offer a workshop, but its price has not been confirmed.',
+  messageId: PREPARED_DEMO_OVER_BUDGET.messageId,
+  message: PREPARED_DEMO_OVER_BUDGET.replyMessage,
   simulated: true,
 };
 
@@ -257,7 +258,7 @@ export function AgentConsole({ initialOpportunityId, initialBrief, onSnapshot, e
         <section className="agent-reply-panel" aria-labelledby={replyId}>
           <div className="agent-reply-label"><span className="agent-demo-stamp">DEMO FIXTURE</span><span>SIMULATED INPUT</span></div>
           <h3 id={replyId}>Practice a new decision.</h3>
-          <p className="agent-reply-copy">“Sponsorship is USD 5,000. A workshop is available; its price is still unknown.”</p>
+          <p className="agent-reply-copy">“{PREPARED_DEMO_OVER_BUDGET.replyQuote}”</p>
           <button className="agent-button agent-button-light" onClick={() => void simulateOrganizerReply()} disabled={!canReply}><Send size={14} aria-hidden="true" />{replyAction === 'working' ? 'Adding simulated reply…' : 'Add simulated organizer reply'}</button>
           <p className="agent-reply-footnote">This is a local demo fixture. No one was contacted. Reusing it is deduplicated.</p>
         </section>
