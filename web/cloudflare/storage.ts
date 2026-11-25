@@ -1,12 +1,14 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { initialWorkspaceMigration } from '../lib/server/workspace/migrations/001_initial';
 import { brandWorkspaceMigration } from '../lib/server/workspace/migrations/002_brand';
+import { usersWorkspaceMigration } from '../lib/server/workspace/migrations/003_users';
 
 const current = new AsyncLocalStorage<DurableObjectStorage>();
 export function initialize(storage: DurableObjectStorage) {
   storage.transactionSync(() => {
     storage.sql.exec(initialWorkspaceMigration);
     storage.sql.exec(brandWorkspaceMigration);
+    storage.sql.exec(usersWorkspaceMigration);
   });
 }
 export function inWorkspace<T>(storage: DurableObjectStorage, operation: () => T): T {

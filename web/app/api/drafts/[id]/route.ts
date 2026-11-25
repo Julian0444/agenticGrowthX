@@ -1,7 +1,7 @@
 import type { EventDraftFields } from '@/lib/contracts/agent-workspace';
 import { NextResponse } from 'next/server';
 import { WorkspaceNotFound, WorkspaceVersionConflict, updateDraft } from '@/lib/server/workspace/repository';
-import { getDemoWorkspaceForRequest, readBoundedJson } from '@/lib/server/workspace/session';
+import { getWorkspaceForRequest, readBoundedJson } from '@/lib/server/workspace/session';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -21,7 +21,7 @@ function validFields(value: unknown): value is EventDraftFields {
 }
 
 export async function PATCH(request: Request, context: { params: Promise<{ id: string }> }) {
-  const workspaceId = await getDemoWorkspaceForRequest();
+  const workspaceId = getWorkspaceForRequest(request);
   if (!workspaceId) return NextResponse.json({ error: 'A demo session is required.' }, { status: 401 });
   try {
     const body = await readBoundedJson(request, 40_000) as Record<string, unknown>;

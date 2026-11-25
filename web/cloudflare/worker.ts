@@ -36,6 +36,16 @@ async function session(request: Request, secret: string): Promise<string | null>
   for (let i = 0; i < expected.length; i++) different |= expected.charCodeAt(i) ^ signature.charCodeAt(i);
   return different ? null : id;
 }
+const SESSION_MS = 30 * 86_400_000;
+async function sessionCookie(id: string, secret: string): Promise<string> {
+  const value = `${id}.${Date.now() + SESSION_MS}`;
+  return `${COOKIE}=${value}.${await sign(value, secret)}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=${SESSION_MS / 1000}`;
+}
+/** A stable, secret-keyed workspace ID for an email, in the UUID shape sessions accept. */
+async function emailWorkspaceId(email: string, secret: string): Promise<string> {
+  const hex = (await sign(`demo-email:${email}`, secret)).slice(0, 32);
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`;
+}
 async function json(request: Request, max = 45_000): Promise<Record<string, unknown>> {
   if (Number(request.headers.get('content-length')) > max) throw new TypeError('This request is too large.');
   const reader = request.body?.getReader();
@@ -72,7 +82,7 @@ export class EventWorkspace extends DurableObject<Env> {
   async handle(request: Request): Promise<Response> {
     return inWorkspace(this.ctx.storage, async () => {
       try {
-        const id = repository.getDemoWorkspaceId();
+        const id = repository.ensureLocalWorkspace();
         const path = new URL(request.url).pathname;
         const method = request.method;
         const body = method === 'GET' ? {} : await json(request);
@@ -181,7 +191,7 @@ export class EventWorkspace extends DurableObject<Env> {
         onClaimed: () => this.ctx.storage.setAlarm(Date.now() + 15 * 60_000),
       });
       if (result.outcome === 'idle') {
-        const pending = repository.readWorkspaceSnapshot(repository.getDemoWorkspaceId()).tasks.some(task => task.status === 'running');
+        const pending = repository.readWorkspaceSnapshot(repository.ensureLocalWorkspace()).tasks.some(task => task.status === 'running');
         if (pending) await this.ctx.storage.setAlarm(Date.now() + 60_000);
         return;
       }
@@ -224,11 +234,22 @@ export default {
     const existing = await session(request, env.SESSION_SECRET);
     if (url.pathname === '/api/demo/session' && request.method === 'POST') {
       const id = existing ?? crypto.randomUUID();
-      const expiration = Date.now() + 30 * 86_400_000;
-      const value = `${id}.${expiration}`;
-      return Response.json({ demoMode: true, expiresAt: new Date(expiration).toISOString() }, { headers: { 'Set-Cookie': `${COOKIE}=${value}.${await sign(value, env.SESSION_SECRET)}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=2592000`, 'Cache-Control': 'no-store' } });
+      return Response.json({ demoMode: true, loginMethod: 'guest', expiresAt: new Date(Date.now() + SESSION_MS).toISOString() }, { headers: { 'Set-Cookie': await sessionCookie(id, env.SESSION_SECRET), 'Cache-Control': 'no-store' } });
+    }
+    if (url.pathname === '/api/auth/demo-login' && request.method === 'POST') {
+      // Demo login: the email is NOT verified. It maps to a stable workspace so
+      // the same address reaches the same Durable Object from any device.
+      let email: string;
+      try { email = repository.normalizeDemoEmail((await json(request, 2_000)).email); }
+      catch (error) { return Response.json({ error: error instanceof Error ? error.message : 'Enter a valid email address.' }, { status: 400 }); }
+      const id = await emailWorkspaceId(email, env.SESSION_SECRET);
+      return Response.json({ demoMode: true, loginMethod: 'demo_email', verified: false, expiresAt: new Date(Date.now() + SESSION_MS).toISOString() }, { headers: { 'Set-Cookie': await sessionCookie(id, env.SESSION_SECRET), 'Cache-Control': 'no-store' } });
+    }
+    if (url.pathname === '/api/auth/logout' && request.method === 'POST') {
+      return Response.json({ signedOut: true }, { headers: { 'Set-Cookie': `${COOKIE}=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0`, 'Cache-Control': 'no-store' } });
     }
     if (!existing) return Response.json({ error: 'Open your workspace to continue.' }, { status: 401 });
+    if (url.pathname === '/api/auth/session' && request.method === 'GET') return Response.json({ signedIn: true, verified: false, demoMode: true }, { headers: { 'Cache-Control': 'no-store' } });
     const namespace = request.headers.get('X-GrowthX-Workspace') === 'prepared-demo' || url.pathname.startsWith('/api/demo/covers/') ? `${existing}:prepared` : existing;
     const sharing = url.pathname.match(/^\/api\/previews\/([a-f0-9]{24})\/share$/);
     if (sharing && request.method === 'POST') {

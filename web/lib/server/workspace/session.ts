@@ -1,5 +1,5 @@
 import { cookies } from 'next/headers';
-import { resolveDemoWorkspaceId } from './repository';
+import { resolveSession, type ResolvedSession } from './repository';
 
 export const DEMO_SESSION_COOKIE = 'event_gtm_demo_session';
 
@@ -8,11 +8,45 @@ export function demoModeEnabled(): boolean {
   return process.env.EVENT_GTM_DEMO_ENABLED === 'true';
 }
 
-export async function getDemoWorkspaceForRequest(): Promise<string | null> {
+/** Read the session token from a raw Cookie header. */
+export function sessionTokenFromCookieHeader(header: string | null): string | null {
+  if (!header) return null;
+  for (const part of header.split(';')) {
+    const [name, ...value] = part.trim().split('=');
+    if (name === DEMO_SESSION_COOKIE) {
+      try { return decodeURIComponent(value.join('=')); } catch { return null; }
+    }
+  }
+  return null;
+}
+
+/** The signed-in session for an API request, or null. Every login is a demo login for now. */
+export function getSessionForRequest(request: Request): ResolvedSession | null {
   if (!demoModeEnabled()) return null;
-  const jar = await cookies();
-  const token = jar.get(DEMO_SESSION_COOKIE)?.value;
-  return token ? resolveDemoWorkspaceId(token) : null;
+  const token = sessionTokenFromCookieHeader(request.headers.get('cookie'));
+  return token ? resolveSession(token) : null;
+}
+
+/** The workspace the request's session belongs to; callers never pick a workspace ID. */
+export function getWorkspaceForRequest(request: Request): string | null {
+  return getSessionForRequest(request)?.workspaceId ?? null;
+}
+
+/** Same as getWorkspaceForRequest, for server components that have no Request. */
+export async function getWorkspaceForPage(): Promise<string | null> {
+  if (!demoModeEnabled()) return null;
+  const token = (await cookies()).get(DEMO_SESSION_COOKIE)?.value;
+  return token ? resolveSession(token)?.workspaceId ?? null : null;
+}
+
+export function sessionCookie(token: string, expiresAt: string) {
+  return {
+    name: DEMO_SESSION_COOKIE, value: token,
+    options: {
+      httpOnly: true, secure: process.env.NODE_ENV === 'production', sameSite: 'strict' as const, path: '/',
+      maxAge: Math.max(0, Math.floor((Date.parse(expiresAt) - Date.now()) / 1000)),
+    },
+  };
 }
 
 export async function readBoundedJson(request: Request, maxBytes: number): Promise<unknown> {

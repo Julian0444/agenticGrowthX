@@ -1,13 +1,13 @@
 import type { InboundReplyInput } from '@/lib/contracts/agent-workspace';
 import { NextResponse } from 'next/server';
 import { WorkspaceNotFound, WorkspaceVersionConflict, recordInboundReply } from '@/lib/server/workspace/repository';
-import { getDemoWorkspaceForRequest, readBoundedJson } from '@/lib/server/workspace/session';
+import { getWorkspaceForRequest, readBoundedJson } from '@/lib/server/workspace/session';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 export async function POST(request: Request) {
-  const workspaceId = await getDemoWorkspaceForRequest();
+  const workspaceId = getWorkspaceForRequest(request);
   if (!workspaceId) return NextResponse.json({ error: 'A demo session is required.' }, { status: 401 });
   try {
     const body = await readBoundedJson(request, 8_000) as Partial<InboundReplyInput>;

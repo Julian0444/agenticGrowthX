@@ -1,10 +1,10 @@
 import { NextResponse } from 'next/server';
-import { getDemoWorkspaceForRequest } from '@/lib/server/workspace/session';
+import { getWorkspaceForRequest } from '@/lib/server/workspace/session';
 import { createOpportunity, createDraft, readWorkspaceSnapshot } from '@/lib/server/workspace/repository';
 import { TASTE_OPPORTUNITIES } from '@/lib/demo/taste-labs';
 export const runtime = 'nodejs';
-export async function POST() {
-  const workspace = await getDemoWorkspaceForRequest();
+export async function POST(request: Request) {
+  const workspace = getWorkspaceForRequest(request);
   if (!workspace) return NextResponse.json({ error: 'Start a workspace first.' }, { status: 401 });
   const before = readWorkspaceSnapshot(workspace);
   if (!before.latestBrief?.website.includes('tastelabs.com')) return NextResponse.json({ error: 'This researched plan is for Taste Labs.' }, { status: 400 });

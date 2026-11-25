@@ -2,7 +2,10 @@ import snapshot from './generated/catalog.json';
 import type { EventDetail, SearchFilters, SearchResponse } from '../lib/contracts/event-gtm';
 const events = snapshot.events as EventDetail[];
 export function getEventDetail(id: string): EventDetail | null { return events.find(event => event.id === id) ?? null; }
-export function searchEvents(filters: SearchFilters): SearchResponse {
+// The snapshot holds events that were upcoming when it was exported; it is not
+// re-filtered against a clock, so the parameter only keeps signatures aligned.
+// eslint-disable-next-line @typescript-eslint/no-unused-vars
+export function searchEvents(filters: SearchFilters, _now?: Date | string | number): SearchResponse {
   const normalized = (value: string | null) => (value ?? '').toLowerCase();
   const terms = filters.q.toLowerCase().match(/[\p{L}\p{N}]+/gu)?.filter(term => term.length > 1) ?? [];
   const found = events.filter(event => {

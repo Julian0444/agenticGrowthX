@@ -3,6 +3,7 @@ import { dirname, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { initialWorkspaceMigration } from './migrations/001_initial';
 import { brandWorkspaceMigration } from './migrations/002_brand';
+import { usersWorkspaceMigration } from './migrations/003_users';
 
 let cachedDatabase: { path: string; db: DatabaseSync } | undefined;
 
@@ -33,6 +34,7 @@ export function database(): DatabaseSync {
     }
   }
   database.exec(brandWorkspaceMigration);
+  database.exec(usersWorkspaceMigration);
   cachedDatabase = { path, db: database };
   return database;
 }

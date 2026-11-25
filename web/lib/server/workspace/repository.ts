@@ -16,15 +16,28 @@ import type {
 } from '@/lib/contracts/agent-workspace';
 import type { CompanyBrand, EventDesignBrief } from '@/lib/contracts/company-brand';
 
-const DEMO_WORKSPACE_ID = 'demo-workspace';
+// Kept as 'demo-workspace' so existing Durable Object data stays reachable.
+const LOCAL_WORKSPACE_ID = 'demo-workspace';
 const MAX_TASK_ATTEMPTS = 4;
 const MAX_TASKS_PER_RUN = 50;
 const DEFAULT_LEASE_MS = 60_000;
 const SESSION_LIFETIME_MS = 24 * 60 * 60 * 1000;
 
+export type SessionLoginMethod = 'guest' | 'demo_email';
+
 export interface DemoSession {
   token: string;
+  userId: string;
   workspaceId: string;
+  expiresAt: string;
+  loginMethod: SessionLoginMethod;
+}
+
+export interface ResolvedSession {
+  userId: string;
+  workspaceId: string;
+  loginMethod: SessionLoginMethod;
+  email: string | null;
   expiresAt: string;
 }
 
@@ -273,26 +286,100 @@ function validateDraftFields(fields: EventDraftFields): void {
   if (JSON.stringify(fields).length > 45_000) throw new TypeError('Draft revision is too large.');
 }
 
-export function getDemoWorkspaceId(): string {
+/**
+ * The single workspace inside a Cloudflare Durable Object. Each object is one
+ * tenant (its storage is the isolation boundary), so it holds exactly one
+ * workspace row. Node resolves workspaces from the session instead.
+ */
+export function ensureLocalWorkspace(): string {
   const database = db();
-  database.prepare(`INSERT OR IGNORE INTO workspaces(id, demo_mode, created_at) VALUES(?, 1, ?)`).run(DEMO_WORKSPACE_ID, now());
-  return DEMO_WORKSPACE_ID;
+  database.prepare(`INSERT OR IGNORE INTO workspaces(id, demo_mode, created_at) VALUES(?, 1, ?)`).run(LOCAL_WORKSPACE_ID, now());
+  return LOCAL_WORKSPACE_ID;
 }
 
-export function createDemoSession(): DemoSession {
-  const workspaceId = getDemoWorkspaceId(); const token = Buffer.from(randomBytes(32)).toString('base64url');
+/** Email used for demo sign-in. Not verified, so anyone who types it gets in. */
+export function normalizeDemoEmail(value: unknown): string {
+  const email = typeof value === 'string' ? value.trim().toLowerCase() : '';
+  if (email.length < 3 || email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new TypeError('Enter a valid email address.');
+  return email;
+}
+
+function createWorkspaceFor(userId: string): string {
+  const workspaceId = id('ws');
+  const timestamp = now();
+  // demo_mode stays 1: every login is still a demo login (see 003_users).
+  db().prepare('INSERT INTO workspaces(id, demo_mode, created_at) VALUES(?, 1, ?)').run(workspaceId, timestamp);
+  db().prepare(`INSERT INTO workspace_members(workspace_id, user_id, role, created_at) VALUES(?, ?, 'owner', ?)`).run(workspaceId, userId, timestamp);
+  return workspaceId;
+}
+
+function primaryWorkspaceOf(userId: string): string | undefined {
+  return row<{ workspace_id: string }>(db().prepare(`SELECT workspace_id FROM workspace_members WHERE user_id = ? ORDER BY role = 'owner' DESC, created_at ASC LIMIT 1`).get(userId))?.workspace_id;
+}
+
+function issueSession(userId: string, workspaceId: string, loginMethod: SessionLoginMethod): DemoSession {
+  const token = Buffer.from(randomBytes(32)).toString('base64url');
   const expiresAt = new Date(Date.now() + SESSION_LIFETIME_MS).toISOString();
-  db().prepare('DELETE FROM demo_sessions WHERE expires_at <= ?').run(now());
-  db().prepare('INSERT INTO demo_sessions(token_hash, workspace_id, expires_at, created_at) VALUES(?, ?, ?, ?)')
-    .run(hashToken(token), workspaceId, expiresAt, now());
-  return { token, workspaceId, expiresAt };
+  db().prepare('DELETE FROM user_sessions WHERE expires_at <= ?').run(now());
+  db().prepare('INSERT INTO user_sessions(token_hash, user_id, workspace_id, login_method, expires_at, created_at) VALUES(?, ?, ?, ?, ?, ?)')
+    .run(hashToken(token), userId, workspaceId, loginMethod, expiresAt, now());
+  return { token, userId, workspaceId, expiresAt, loginMethod };
+}
+
+/** A guest gets a user and a private workspace of its own. */
+export function createGuestSession(): DemoSession {
+  return withTransaction(() => {
+    const userId = id('user');
+    db().prepare('INSERT INTO users(id, email, created_at) VALUES(?, NULL, ?)').run(userId, now());
+    return issueSession(userId, createWorkspaceFor(userId), 'guest');
+  });
+}
+
+/** @deprecated Kept for older callers; every guest now gets a private workspace. */
+export const createDemoSession = createGuestSession;
+
+/**
+ * Demo sign-in with an unverified email. Returns the user's workspace; a new
+ * email claims the caller's current guest workspace so its work is kept.
+ */
+export function signInWithDemoEmail(rawEmail: unknown, currentToken?: string): DemoSession {
+  const email = normalizeDemoEmail(rawEmail);
+  return withTransaction(() => {
+    const current = currentToken ? resolveSession(currentToken) : null;
+    let userId = row<{ id: string }>(db().prepare('SELECT id FROM users WHERE email = ?').get(email))?.id;
+    if (!userId && current && current.email === null) {
+      userId = current.userId;
+      db().prepare('UPDATE users SET email = ? WHERE id = ? AND email IS NULL').run(email, userId);
+    }
+    if (!userId) {
+      userId = id('user');
+      db().prepare('INSERT INTO users(id, email, created_at) VALUES(?, ?, ?)').run(userId, email, now());
+    }
+    const workspaceId = primaryWorkspaceOf(userId) ?? createWorkspaceFor(userId);
+    if (currentToken) db().prepare('DELETE FROM user_sessions WHERE token_hash = ?').run(hashToken(currentToken));
+    return issueSession(userId, workspaceId, 'demo_email');
+  });
+}
+
+/** Resolve a session token, requiring that its user is still a member of the workspace. */
+export function resolveSession(sessionToken: string): ResolvedSession | null {
+  if (typeof sessionToken !== 'string' || sessionToken.length < 32 || sessionToken.length > 128) return null;
+  const record = row<{ user_id: string; workspace_id: string; login_method: SessionLoginMethod; expires_at: string; email: string | null }>(db().prepare(`
+    SELECT s.user_id, s.workspace_id, s.login_method, s.expires_at, u.email FROM user_sessions s
+    JOIN users u ON u.id = s.user_id
+    JOIN workspace_members m ON m.user_id = s.user_id AND m.workspace_id = s.workspace_id
+    WHERE s.token_hash = ?`).get(hashToken(sessionToken)));
+  if (!record || record.expires_at <= now()) return null;
+  return { userId: record.user_id, workspaceId: record.workspace_id, loginMethod: record.login_method, email: record.email, expiresAt: record.expires_at };
 }
 
 export function resolveDemoWorkspaceId(sessionToken: string): string | null {
-  if (typeof sessionToken !== 'string' || sessionToken.length < 32 || sessionToken.length > 128) return null;
-  const record = row<{ workspace_id: string; expires_at: string }>(db().prepare('SELECT workspace_id, expires_at FROM demo_sessions WHERE token_hash = ?').get(hashToken(sessionToken)));
-  if (!record || record.expires_at <= now()) return null;
-  return record.workspace_id;
+  return resolveSession(sessionToken)?.workspaceId ?? null;
+}
+
+export function endSession(sessionToken: string): void {
+  if (typeof sessionToken !== 'string' || !sessionToken) return;
+  db().prepare('DELETE FROM user_sessions WHERE token_hash = ?').run(hashToken(sessionToken));
 }
 
 export function saveBrief(workspaceId: string, brief: ResearchBrief, expectedVersion?: number): { version: number; savedAt: string } {

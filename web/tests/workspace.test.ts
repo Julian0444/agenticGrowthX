@@ -46,7 +46,8 @@ const draftFields: EventDraftFields = {
 test('demo session resolves only stored session tokens and workspace APIs reject other workspaces', (t) => {
   const { workspaceId, clean } = useTemporaryDatabase(); t.after(clean);
   const session = createDemoSession();
-  assert.equal(resolveDemoWorkspaceId(session.token), workspaceId);
+  assert.equal(resolveDemoWorkspaceId(session.token), session.workspaceId);
+  assert.notEqual(session.workspaceId, workspaceId, 'each demo session gets its own workspace');
   assert.equal(resolveDemoWorkspaceId(`${session.token}tampered`), null);
   assert.equal(resolveDemoWorkspaceId('not-a-session'), null);
   assert.throws(() => readWorkspaceSnapshot('another-workspace'), WorkspaceNotFound);
