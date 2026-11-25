@@ -9,7 +9,7 @@ import { getEventDetail, searchEvents } from '@growthx/catalog';
 import type { ClaimedTask, CompleteAgentTaskInput } from '../workspace/repository';
 import { AgentModelRequestError, AgentTaskYield, AnthropicModelClient, type AnthropicContentBlock, type AnthropicMessage, type AnthropicTool, type AgentModelClient } from './model-client';
 import { getRoleDefinition } from './roles';
-import { readCompanyBrand, saveCompanyBrand, provisionEventPreview } from '../workspace/repository';
+import * as workspaceRepository from '../workspace/repository';
 import { groundEventDesign } from '../taste/client';
 import { TASTE_OPPORTUNITIES, budgetRange } from '../../demo/taste-labs';
 import type { EventDesignBrief } from '../../contracts/company-brand';
@@ -26,6 +26,7 @@ export interface ClaimedAgentTask {
   events: AgentTimelineEvent[];
   draft: EventDraftRecord | null;
   workerId: string;
+  store: AgentRuntimeStore;
 }
 
 export interface StagedOpportunityCreate {
@@ -67,7 +68,13 @@ export interface AgentTaskCompletion {
 export interface AgentRuntimeRepository {
   completeAgentTask(input: CompleteAgentTaskInput): unknown;
   failTask(workspaceId: string, taskId: string, workerId: string, error: string, retryable?: boolean): unknown;
+  // Brand and preview storage default to the workspace repository; tests may stub them.
+  readCompanyBrand?: typeof workspaceRepository.readCompanyBrand;
+  saveCompanyBrand?: typeof workspaceRepository.saveCompanyBrand;
+  provisionEventPreview?: typeof workspaceRepository.provisionEventPreview;
 }
+
+type AgentRuntimeStore = Required<Pick<AgentRuntimeRepository, 'readCompanyBrand' | 'saveCompanyBrand' | 'provisionEventPreview'>>;
 
 export interface AgentRuntimeDependencies {
   repository: AgentRuntimeRepository;
@@ -356,7 +363,7 @@ function validSourceRefs(refs: string[], state: StagedState, context: ClaimedAge
   const allowed = evidenceIdSet(state, context);
   for (const ref of context.task.inputRefs) allowed.add(ref);
   allowed.add(`brief:${context.briefVersion}`);
-  const brand = readCompanyBrand(context.workspaceId);
+  const brand = context.store.readCompanyBrand(context.workspaceId);
   if (brand?.sourceUrl) allowed.add(brand.sourceUrl);
   if (context.brief?.website) allowed.add(context.brief.website);
   for (const opportunity of context.opportunities) { allowed.add(`opportunity:${opportunity.id}`); allowed.add(opportunity.id); }
@@ -434,17 +441,17 @@ function toolHandler(
       state.opportunityCreates.push({ catalogEventId: null, title, action: 'host', fit: null, rationale: String(args.rationale), evidenceIds: [`brief:${context.briefVersion}`] });
       return { staged: true, opportunityCreateIndex, proposed: true };
     }
-    case 'readBrand': return readCompanyBrand(context.workspaceId);
+    case 'readBrand': return context.store.readCompanyBrand(context.workspaceId);
     case 'readEventResearch': {
       const opportunity = checkOpportunity(context, args.opportunityId);
       const research = TASTE_OPPORTUNITIES.find(event => opportunity.evidenceIds.includes(`research:taste:${event.id}`));
       return research ? { ...research, planningCash: budgetRange(research), reviewedAt: '2026-09-28', note: 'Curated research. Proposed owned events are unconfirmed; sponsor fees are unknown. Source links are evidence references, not live verification.' } : { note: 'No curated research attached. Use the catalog and its sources.' };
     }
     case 'saveBrandAnalysis': {
-      const brand = readCompanyBrand(context.workspaceId);
+      const brand = context.store.readCompanyBrand(context.workspaceId);
       if (!brand) throw new Error('Company identity is still being read. Use the user brief and try again when the brand is available.');
       const analysis = { summary: String(args.summary), eventStrategy: String(args.eventStrategy), audience: String(args.audience), avoid: String(args.avoid), sourceUrl: brand.sourceUrl, analyzedAt: new Date().toISOString() };
-      saveCompanyBrand(context.workspaceId, { ...brand, analysis });
+      context.store.saveCompanyBrand(context.workspaceId, { ...brand, analysis });
       state.toolEvents.push({ role: 'lead', kind: 'brand.analyzed', message: 'Noa shaped an event strategy from your brand and brief.', opportunityId: null, metadata: { sourceUrl: brand.sourceUrl } });
       return { saved: true, analysis };
     }
@@ -454,9 +461,9 @@ function toolHandler(
     }
     case 'provisionEventPreview': {
       if (context.task.assignedRole !== 'producer' || !state.draftRevision) throw new Error('Stage the event draft before preparing its page.');
-      const brand = readCompanyBrand(context.workspaceId);
+      const brand = context.store.readCompanyBrand(context.workspaceId);
       if (!brand || brand.status !== 'completed') throw new Error('The company brand is not ready.');
-      const preview = provisionEventPreview(context.workspaceId, { opportunityId: state.draftRevision.opportunityId, fields: state.draftRevision.fields, brand, design: state.tasteDesign ?? null });
+      const preview = context.store.provisionEventPreview(context.workspaceId, { opportunityId: state.draftRevision.opportunityId, fields: state.draftRevision.fields, brand, design: state.tasteDesign ?? null });
       const url = `/preview/${preview.id}`;
       state.toolEvents.push({ role: 'producer', kind: 'preview.provisioned', message: 'An event-page preview is ready.', opportunityId: context.opportunity?.id ?? null, metadata: { url, previewId: preview.id, visibility: 'private', deployment: 'growthx-app' } });
       return { url, private: true, published: false, registrationOpen: false };
@@ -485,7 +492,7 @@ function toolHandler(
         q: String(args.q ?? '').slice(0, 180), from: String(args.from ?? ''), to: String(args.to ?? ''), country, city,
         scope: 'upcoming', sector: 'tech', page: 1, pageSize: 30,
       };
-      let events = searchEvents(filters).events;
+      let events = searchEvents(filters, now()).events;
       if (city) events = events.filter(event => event.city?.toLocaleLowerCase().includes(city.toLocaleLowerCase()));
       const remaining = Math.max(0, MAX_CANDIDATES - state.candidates.size);
       const limited = events.filter(event => !state.candidates.has(event.id)).slice(0, remaining);
@@ -585,7 +592,7 @@ function toolHandler(
       if (!opportunity) throw new Error('A draft requires an assigned opportunity.');
       if (!hasMinimumProducerEvidence(context, state)) throw new Error('There is not enough source evidence or useful organizer-reply detail to ground a private concept yet. Do not draft assumptions; report the missing information and wait or request research.');
       const fields = args as unknown as EventDraftFields;
-      if (fields.coverImageUrl && !readCompanyBrand(context.workspaceId)?.imagery?.some(image => image.url === fields.coverImageUrl)) throw new Error('Choose a cover from the company imagery returned by Taste, or leave the image URL blank.');
+      if (fields.coverImageUrl && !context.store.readCompanyBrand(context.workspaceId)?.imagery?.some(image => image.url === fields.coverImageUrl)) throw new Error('Choose a cover from the company imagery returned by Taste, or leave the image URL blank.');
       const refs = fields.sourceRefs ?? [];
       if (!validSourceRefs(refs, state, context)) throw new Error('Draft sourceRefs must refer to known evidence or fetched source URLs.');
       state.draftRevision = { opportunityId: opportunity.id, expectedVersion: context.draft?.version ?? 0, fields };
@@ -643,7 +650,7 @@ async function runModel(
       task: { id: context.task.id, objective: context.task.objective, inputRefs: context.task.inputRefs, resultRefs: context.task.resultRefs },
       currentBriefVersion: context.briefVersion,
       brief: briefView(context.brief),
-      brand: readCompanyBrand(context.workspaceId),
+      brand: context.store.readCompanyBrand(context.workspaceId),
       assignedOpportunity: context.opportunity,
       opportunities: context.opportunities.slice(0, 12),
       taskResults: context.tasks.filter(task => task.id !== context.task.id).slice(-8).map(task => ({ role: task.assignedRole, objective: task.objective, status: task.status, result: task.result })),
@@ -777,6 +784,11 @@ export async function executeClaimedTask(claim: ClaimedTask, dependencies: Agent
     events: claim.runEvents,
     draft: claim.draft,
     workerId: claim.leaseOwner,
+    store: {
+      readCompanyBrand: dependencies.repository.readCompanyBrand ?? workspaceRepository.readCompanyBrand,
+      saveCompanyBrand: dependencies.repository.saveCompanyBrand ?? workspaceRepository.saveCompanyBrand,
+      provisionEventPreview: dependencies.repository.provisionEventPreview ?? workspaceRepository.provisionEventPreview,
+    },
   };
   const client = dependencies.client ?? new AnthropicModelClient();
   const fetcher = dependencies.fetcher ?? fetch;

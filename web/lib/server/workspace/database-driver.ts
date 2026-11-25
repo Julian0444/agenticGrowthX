@@ -38,6 +38,13 @@ export function database(): DatabaseSync {
 }
 
 
+// Closes the cached connection so its files can be removed (needed on Windows).
+export function closeDatabase(): void {
+  cachedDatabase?.db.close();
+  cachedDatabase = undefined;
+}
+
+
 function now(): string { return new Date().toISOString(); }
 export function workspaceCacheScope(): object { return database(); }
 export function transaction<T>(operation: () => T): T {

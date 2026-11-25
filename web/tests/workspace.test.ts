@@ -22,12 +22,13 @@ import {
   saveBrief,
   updateDraft,
 } from '../lib/server/workspace/repository';
+import { closeDatabase } from '@growthx/storage';
 
 function useTemporaryDatabase(): { workspaceId: string; clean: () => void } {
   const directory = mkdtempSync(join(tmpdir(), 'event-gtm-workspace-'));
   process.env.EVENT_GTM_WORKSPACE_PATH = join(directory, 'workspace.sqlite');
   const session = createDemoSession();
-  return { workspaceId: session.workspaceId, clean: () => rmSync(directory, { recursive: true, force: true }) };
+  return { workspaceId: session.workspaceId, clean: () => { closeDatabase(); rmSync(directory, { recursive: true, force: true }); } };
 }
 
 const brief: ResearchBrief = {

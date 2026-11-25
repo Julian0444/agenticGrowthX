@@ -10,6 +10,7 @@ import { getEventDetail, searchEvents } from '../lib/server/dataset-repository';
 import { AgentModelConfigurationError, AgentModelRequestError, AnthropicModelClient, type AnthropicMessage, type AnthropicResponse } from '../lib/server/agents/model-client';
 import { getRoleDefinition } from '../lib/server/agents/roles';
 import type { AgentRuntimeRepository } from '../lib/server/agents/runtime';
+import { closeDatabase } from '@growthx/storage';
 import {
   claimNextTask,
   completeAgentTask,
@@ -42,6 +43,9 @@ const finalInput = {
   nextRecommendedAction: 'research',
 };
 
+// Fixed clock matching the fixtures, so "upcoming" catalog results do not drift with real time.
+const fixedNow = () => new Date('2026-09-28T12:00:00.000Z');
+
 function claim(role: WorkspaceAgentRole = 'lead', opportunityId: string | null = null) {
   const task: AgentTask = {
     id: 'task_test', runId: 'run_test', opportunityId, assignedRole: role,
@@ -64,6 +68,7 @@ function repositoryStub(captures: {
   return {
     completeAgentTask: (input) => { captures.completed?.push(input); return undefined; },
     failTask: (_workspaceId, _taskId, _workerId, error, retryable) => { captures.failures?.push({ error, retryable }); return undefined; },
+    readCompanyBrand: () => null,
   };
 }
 
@@ -160,9 +165,9 @@ test('Scout country aliases are normalized to the catalog country labels', async
     })]),
     response([toolUse('done', 'completeTask', finalInput)]),
   ], requests);
-  await dispatchClaimedTask(claim('scout'), { repository: repositoryStub(captures), client });
+  await dispatchClaimedTask(claim('scout'), { repository: repositoryStub(captures), client, now: fixedNow });
   const completion = captures.completed[0] as { events?: Array<{ kind: string; metadata: Record<string, unknown> }> };
-  const searchEvents = completion.events?.filter(event => event.kind === 'catalog_search') ?? [];
+  const searchEvents =completion.events?.filter(event => event.kind === 'catalog_search') ?? [];
   const searchEvent = searchEvents[0];
   assert.equal(searchEvent?.metadata.country, 'United States');
   assert.equal(searchEvent?.metadata.returned, 1);
@@ -333,6 +338,11 @@ test('Producer can draft a private conditional concept from a useful simulated r
       audience: 'Infrastructure founders', format: 'Conditional workshop', agenda: 'Welcome; practical discussion; next steps.',
       host: 'Example Co', cta: 'Request confirmed workshop details.', date: '', timezone: '', location: '',
       productionBrief: 'Private and nonbinding. Sponsorship is $5,000; workshop pricing is pending confirmation.',
+      experience: {
+        venue: 'To be confirmed with the organizer.', guests: 'Infrastructure founders.', atmosphere: 'Practical and focused.',
+        artDirection: 'Follow the company brand.', foodAndDrink: 'Light refreshments.', budgetGuidance: 'Workshop pricing is unknown until quoted.',
+      },
+      coverImageUrl: '',
       sourceRefs: ['reply-conditional'],
     })]),
     response([toolUse('done', 'completeTask', { ...finalInput, nextRecommendedAction: 'produce' })]),
@@ -383,6 +393,7 @@ test('stale model work persists its result but does not apply staged plan or fol
   t.after(() => {
     if (previousPath === undefined) delete process.env.EVENT_GTM_WORKSPACE_PATH;
     else process.env.EVENT_GTM_WORKSPACE_PATH = previousPath;
+    closeDatabase();
     rmSync(directory, { recursive: true, force: true });
   });
 

@@ -130,12 +130,13 @@ export function TasteWorkspace({ preparedDemo = false }: { preparedDemo?: boolea
   const starting = useRef(false);
   const [preparing, setPreparing] = useState(false);
   const responseText = answer || team.error || team.answer;
-  const restored = useRef(false);
-  useEffect(() => {
-    if (restored.current || !team.workspace) return;
-    restored.current = true;
+  // Restore the saved brief once, the first time the workspace snapshot arrives.
+  // Adjusting state during render avoids a cascading render from an effect.
+  const [restored, setRestored] = useState(false);
+  if (!restored && team.workspace) {
+    setRestored(true);
     if (team.workspace.latestBrief) { setBrief(briefFromSaved(team.workspace.latestBrief)); setHasBrief(true); setView('plan'); }
-  }, [team.workspace]);
+  }
   useEffect(() => {
     // Hydrate the browser-only draft cache after the server-rendered welcome screen.
     // eslint-disable-next-line react-hooks/set-state-in-effect
