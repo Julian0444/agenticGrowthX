@@ -2,6 +2,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { initialWorkspaceMigration } from '../lib/server/workspace/migrations/001_initial';
 import { brandWorkspaceMigration } from '../lib/server/workspace/migrations/002_brand';
 import { usersWorkspaceMigration } from '../lib/server/workspace/migrations/003_users';
+import { PROJECTS_MIGRATION_VERSION, projectsWorkspaceMigration } from '../lib/server/workspace/migrations/004_projects';
 
 const current = new AsyncLocalStorage<DurableObjectStorage>();
 export function initialize(storage: DurableObjectStorage) {
@@ -9,6 +10,12 @@ export function initialize(storage: DurableObjectStorage) {
     storage.sql.exec(initialWorkspaceMigration);
     storage.sql.exec(brandWorkspaceMigration);
     storage.sql.exec(usersWorkspaceMigration);
+    // Versioned: 004 alters tables, so it must run exactly once per object.
+    storage.sql.exec('CREATE TABLE IF NOT EXISTS workspace_schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)');
+    if (!storage.sql.exec('SELECT 1 FROM workspace_schema_migrations WHERE version = ?', PROJECTS_MIGRATION_VERSION).toArray().length) {
+      storage.sql.exec(projectsWorkspaceMigration);
+      storage.sql.exec('INSERT INTO workspace_schema_migrations(version, applied_at) VALUES(?, ?)', PROJECTS_MIGRATION_VERSION, new Date().toISOString());
+    }
   });
 }
 export function inWorkspace<T>(storage: DurableObjectStorage, operation: () => T): T {

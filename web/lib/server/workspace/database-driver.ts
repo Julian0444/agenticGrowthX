@@ -4,6 +4,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { initialWorkspaceMigration } from './migrations/001_initial';
 import { brandWorkspaceMigration } from './migrations/002_brand';
 import { usersWorkspaceMigration } from './migrations/003_users';
+import { PROJECTS_MIGRATION_VERSION, projectsWorkspaceMigration } from './migrations/004_projects';
 
 let cachedDatabase: { path: string; db: DatabaseSync } | undefined;
 
@@ -35,6 +36,18 @@ export function database(): DatabaseSync {
   }
   database.exec(brandWorkspaceMigration);
   database.exec(usersWorkspaceMigration);
+  if (!database.prepare('SELECT 1 FROM workspace_schema_migrations WHERE version = ?').get(PROJECTS_MIGRATION_VERSION)) {
+    database.exec('BEGIN IMMEDIATE');
+    try {
+      database.exec(projectsWorkspaceMigration);
+      database.prepare('INSERT INTO workspace_schema_migrations(version, applied_at) VALUES(?, ?)').run(PROJECTS_MIGRATION_VERSION, now());
+      database.exec('COMMIT');
+    } catch (error) {
+      database.exec('ROLLBACK');
+      database.close();
+      throw error;
+    }
+  }
   cachedDatabase = { path, db: database };
   return database;
 }

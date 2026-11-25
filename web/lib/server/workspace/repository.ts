@@ -15,6 +15,9 @@ import type {
   WorkspaceSnapshot,
 } from '@/lib/contracts/agent-workspace';
 import type { CompanyBrand, EventDesignBrief } from '@/lib/contracts/company-brand';
+import type {
+  AdvanceStageInput, CreateProjectInput, ExitCriteriaRegistry, ExitCriterionResult, Playbook, PlaybookKind, Project, ProjectBudget, ProjectState, ProjectStatus, StageTransition,
+} from '@/lib/contracts/project';
 
 // Kept as 'demo-workspace' so existing Durable Object data stays reachable.
 const LOCAL_WORKSPACE_ID = 'demo-workspace';
@@ -67,6 +70,8 @@ export interface ClaimedTask extends AgentTask {
 
 export interface CreateRunInput {
   briefVersion?: number;
+  /** Links the run (and its tasks) to a project in the same workspace. */
+  projectId?: string | null;
   opportunityId?: string | null;
   idempotencyKey?: string;
   objective?: string;
@@ -156,12 +161,14 @@ function mapRun(record: Record<string, unknown>): AgentRun {
   return {
     id: String(record.id), status: record.status as AgentRun['status'],
     briefVersion: Number(record.brief_version), opportunityId: record.opportunity_id == null ? null : String(record.opportunity_id),
+    projectId: record.project_id == null ? null : String(record.project_id),
     error: record.error == null ? null : String(record.error), createdAt: String(record.created_at), updatedAt: String(record.updated_at),
   };
 }
 function mapTask(record: Record<string, unknown>): AgentTask {
   return {
     id: String(record.id), runId: String(record.run_id), opportunityId: record.opportunity_id == null ? null : String(record.opportunity_id),
+    projectId: record.project_id == null ? null : String(record.project_id),
     assignedRole: record.assigned_role as WorkspaceAgentRole, objective: String(record.objective), status: record.status as AgentTaskStatus,
     inputRefs: parseJson(record.input_refs_json, [] as string[]), resultRefs: parseJson(record.result_refs_json, [] as string[]),
     result: parseJson(record.result_json, null), attempts: Number(record.attempts), createdAt: String(record.created_at), updatedAt: String(record.updated_at),
@@ -228,9 +235,9 @@ function insertTask(workspaceId: string, input: CreateTaskInput): AgentTask {
   const taskId = id('task'); const createdAt = now(); const inputRefs = input.inputRefs ?? [];
   if (inputRefs.length > 40) throw new TypeError('A task may contain at most 40 input references.');
   if (inputRefs.some((ref) => typeof ref !== 'string' || ref.length > 500)) throw new TypeError('Task references must be strings of at most 500 characters.');
-  db().prepare(`INSERT INTO tasks(id, workspace_id, run_id, opportunity_id, assigned_role, objective, status, input_refs_json, idempotency_key, created_at, updated_at)
-    VALUES(?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?)`)
-    .run(taskId, workspaceId, input.runId, input.opportunityId ?? null, input.assignedRole, input.objective, JSON.stringify(inputRefs), input.idempotencyKey ?? null, createdAt, createdAt);
+  db().prepare(`INSERT INTO tasks(id, workspace_id, run_id, opportunity_id, assigned_role, objective, status, input_refs_json, idempotency_key, created_at, updated_at, project_id)
+    VALUES(?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?, (SELECT project_id FROM runs WHERE id = ? AND workspace_id = ?))`)
+    .run(taskId, workspaceId, input.runId, input.opportunityId ?? null, input.assignedRole, input.objective, JSON.stringify(inputRefs), input.idempotencyKey ?? null, createdAt, createdAt, input.runId, workspaceId);
   const created = row<Record<string, unknown>>(db().prepare('SELECT * FROM tasks WHERE id = ?').get(taskId));
   return mapTask(created!);
 }
@@ -437,10 +444,14 @@ export function createRun(workspaceId: string, input: CreateRunInput): { run: Ag
       return { run: mapRun(existing), tasks: taskRows.map(mapTask) };
     }
     if (input.opportunityId) getOpportunity(workspaceId, input.opportunityId);
+    if (input.projectId) {
+      const project = readProjectRecord(workspaceId, input.projectId);
+      if (project.status !== 'active') throw new ProjectStageError(`This project is ${project.status}; reactivate it before starting work.`);
+    }
     const runId = id('run'); const createdAt = now();
-    db().prepare(`INSERT INTO runs(id, workspace_id, status, brief_version, opportunity_id, idempotency_key, created_at, updated_at)
-      VALUES(?, ?, 'queued', ?, ?, ?, ?, ?)`)
-      .run(runId, workspaceId, briefVersion, input.opportunityId ?? null, key, createdAt, createdAt);
+    db().prepare(`INSERT INTO runs(id, workspace_id, status, brief_version, opportunity_id, idempotency_key, created_at, updated_at, project_id)
+      VALUES(?, ?, 'queued', ?, ?, ?, ?, ?, ?)`)
+      .run(runId, workspaceId, briefVersion, input.opportunityId ?? null, key, createdAt, createdAt, input.projectId ?? null);
     const task = insertTask(workspaceId, {
       runId, opportunityId: input.opportunityId ?? null, assignedRole: input.initialRole ?? 'lead',
       objective: input.objective ?? 'Review the confirmed brief, research relevant opportunities, and choose the next useful action.',
@@ -813,4 +824,188 @@ export function readEventPreview(workspaceId: string, previewId: string): EventP
   requireWorkspace(workspaceId);
   const record = db().prepare('SELECT data_json FROM event_page_previews WHERE workspace_id = ? AND id = ?').get(workspaceId, previewId);
   return record ? parseJson(record.data_json, null as EventPagePreview | null) : null;
+}
+
+// ---------------------------------------------------------------------------
+// Projects and playbooks
+// ---------------------------------------------------------------------------
+
+/** A stage move or project action the playbook does not allow. */
+export class ProjectStageError extends Error {
+  readonly code = 'STAGE_BLOCKED';
+  constructor(message: string, readonly criteria: ExitCriterionResult[] = []) { super(message); }
+}
+
+const PLAYBOOK_KINDS: PlaybookKind[] = ['sponsor', 'host'];
+const PLAYBOOK_ROLES: WorkspaceAgentRole[] = ['lead', 'scout', 'partnerships', 'producer'];
+
+function positiveInteger(value: unknown): boolean { return Number.isSafeInteger(value) && Number(value) > 0; }
+
+function validatePlaybook(playbook: Playbook): void {
+  if (!playbook || typeof playbook !== 'object') throw new TypeError('A playbook is required.');
+  if (typeof playbook.id !== 'string' || !/^[a-z0-9][a-z0-9-]{1,63}$/.test(playbook.id)) throw new TypeError('Playbook ID must be 2-64 lowercase letters, digits or dashes.');
+  if (!PLAYBOOK_KINDS.includes(playbook.kind)) throw new TypeError('Playbook kind must be sponsor or host.');
+  if (!positiveInteger(playbook.version)) throw new TypeError('Playbook version must be a positive integer.');
+  if (!Array.isArray(playbook.stages) || playbook.stages.length === 0 || playbook.stages.length > 20) throw new TypeError('A playbook needs 1-20 stages.');
+  const seen = new Set<string>();
+  for (const stage of playbook.stages) {
+    if (typeof stage.id !== 'string' || !/^[a-z][a-z0-9_]{0,39}$/.test(stage.id) || seen.has(stage.id)) throw new TypeError('Stage IDs must be unique lowercase identifiers.');
+    seen.add(stage.id);
+    assertText(stage.name, 'stage name', 80);
+    if (!Array.isArray(stage.allowedRoles) || stage.allowedRoles.some(role => !PLAYBOOK_ROLES.includes(role))) throw new TypeError(`Stage ${stage.id} lists an unknown role.`);
+    if (!stage.limits || !positiveInteger(stage.limits.maxTasks) || !Number.isSafeInteger(stage.limits.maxScoutPasses) || stage.limits.maxScoutPasses < 0 || !positiveInteger(stage.limits.maxParallel)) {
+      throw new TypeError(`Stage ${stage.id} needs positive task and parallel limits and a non-negative Scout pass limit.`);
+    }
+    if (!Array.isArray(stage.exitCriteria) || stage.exitCriteria.some(item => typeof item !== 'string' || !item || item.length > 80)) throw new TypeError(`Stage ${stage.id} has invalid exit criteria.`);
+  }
+}
+
+function mapPlaybook(record: Record<string, unknown>): Playbook {
+  return { id: String(record.id), kind: record.kind as PlaybookKind, version: Number(record.version), stages: parseJson(record.stages_json, [] as Playbook['stages']) };
+}
+
+/**
+ * Store a playbook. Playbooks are immutable: saving the same ID again is a
+ * no-op when identical, and an error when anything changed (publish a new version).
+ */
+export function savePlaybook(playbook: Playbook): Playbook {
+  validatePlaybook(playbook);
+  const stagesJson = JSON.stringify(playbook.stages);
+  return withTransaction(() => {
+    const existing = row<Record<string, unknown>>(db().prepare('SELECT * FROM playbooks WHERE id = ?').get(playbook.id));
+    if (existing) {
+      if (existing.kind !== playbook.kind || Number(existing.version) !== playbook.version || existing.stages_json !== stagesJson) {
+        throw new WorkspaceVersionConflict(`Playbook ${playbook.id} already exists with different content; publish a new version instead.`);
+      }
+      return mapPlaybook(existing);
+    }
+    db().prepare('INSERT INTO playbooks(id, kind, version, stages_json, created_at) VALUES(?, ?, ?, ?, ?)').run(playbook.id, playbook.kind, playbook.version, stagesJson, now());
+    return playbook;
+  });
+}
+
+export function readPlaybook(playbookId: string): Playbook {
+  const record = row<Record<string, unknown>>(db().prepare('SELECT * FROM playbooks WHERE id = ?').get(playbookId));
+  if (!record) throw new WorkspaceNotFound('Playbook was not found.');
+  return mapPlaybook(record);
+}
+
+function validateBudget(budget: ProjectBudget): ProjectBudget {
+  if (!budget || typeof budget !== 'object') throw new TypeError('A project budget is required; use a null amount when it is unknown.');
+  if (budget.amount !== null && (typeof budget.amount !== 'number' || !Number.isFinite(budget.amount) || budget.amount < 0 || budget.amount > 1_000_000_000)) {
+    throw new TypeError('Budget amount must be a non-negative number, or null when unknown.');
+  }
+  if (typeof budget.currency !== 'string' || !/^[A-Z]{3}$/.test(budget.currency)) throw new TypeError('Budget currency must be a three-letter code such as USD.');
+  return { amount: budget.amount, currency: budget.currency };
+}
+
+function mapProject(record: Record<string, unknown>): Project {
+  return {
+    id: String(record.id), playbookId: String(record.playbook_id), stage: String(record.stage), goal: String(record.goal),
+    budget: parseJson(record.budget_json, { amount: null, currency: 'USD' } as ProjectBudget), status: record.status as ProjectStatus,
+    createdAt: String(record.created_at), updatedAt: String(record.updated_at),
+  };
+}
+
+function readProjectRecord(workspaceId: string, projectId: string): Project {
+  const record = row<Record<string, unknown>>(db().prepare('SELECT * FROM projects WHERE id = ? AND workspace_id = ?').get(projectId, workspaceId));
+  if (!record) throw new WorkspaceNotFound('Project was not found in this workspace.');
+  return mapProject(record);
+}
+
+/** Start a project at the first stage of its playbook. */
+export function createProject(workspaceId: string, input: CreateProjectInput): Project {
+  requireWorkspace(workspaceId);
+  assertText(input.goal, 'goal', 1200);
+  if (input.goal.trim().length < 3) throw new TypeError('Describe the project goal.');
+  const budget = validateBudget(input.budget);
+  return withTransaction(() => {
+    const playbook = readPlaybook(input.playbookId);
+    const projectId = id('project'); const timestamp = now();
+    db().prepare(`INSERT INTO projects(id, workspace_id, playbook_id, stage, goal, budget_json, status, created_at, updated_at) VALUES(?, ?, ?, ?, ?, ?, 'active', ?, ?)`)
+      .run(projectId, workspaceId, playbook.id, playbook.stages[0].id, input.goal.trim(), JSON.stringify(budget), timestamp, timestamp);
+    return readProjectRecord(workspaceId, projectId);
+  });
+}
+
+export function readProject(workspaceId: string, projectId: string): Project {
+  requireWorkspace(workspaceId);
+  return readProjectRecord(workspaceId, projectId);
+}
+
+export function listProjects(workspaceId: string): Project[] {
+  requireWorkspace(workspaceId);
+  return rows<Record<string, unknown>>(db().prepare('SELECT * FROM projects WHERE workspace_id = ? ORDER BY updated_at DESC, id').all(workspaceId)).map(mapProject);
+}
+
+/** Everything exit criteria may inspect for one project. */
+export function readProjectState(workspaceId: string, projectId: string): ProjectState {
+  requireWorkspace(workspaceId);
+  const project = readProjectRecord(workspaceId, projectId);
+  const playbook = readPlaybook(project.playbookId);
+  const runs = rows<Record<string, unknown>>(db().prepare('SELECT * FROM runs WHERE workspace_id = ? AND project_id = ? ORDER BY created_at').all(workspaceId, projectId)).map(mapRun);
+  const tasks = rows<Record<string, unknown>>(db().prepare('SELECT * FROM tasks WHERE workspace_id = ? AND project_id = ? ORDER BY created_at').all(workspaceId, projectId)).map(mapTask);
+  const opportunities = rows<Record<string, unknown>>(db().prepare('SELECT * FROM opportunities WHERE workspace_id = ? ORDER BY created_at').all(workspaceId)).map(mapOpportunity);
+  return { project, playbook, runs, tasks, opportunities };
+}
+
+/**
+ * Evaluate the exit criteria of the project's current stage. An unknown
+ * criterion, or one that throws, counts as not met: stage gates fail closed.
+ */
+export function evaluateExitCriteria(state: ProjectState, registry: ExitCriteriaRegistry): ExitCriterionResult[] {
+  const stage = state.playbook.stages.find(item => item.id === state.project.stage);
+  if (!stage) return [{ id: 'stage', met: false, detail: `Stage ${state.project.stage} is not part of playbook ${state.playbook.id}.` }];
+  return stage.exitCriteria.map(criterionId => {
+    const criterion = Object.hasOwn(registry, criterionId) ? registry[criterionId] : undefined;
+    if (!criterion) return { id: criterionId, met: false, detail: `Exit criterion ${criterionId} is not defined.` };
+    try {
+      const result = criterion(state);
+      return { id: criterionId, met: result.met === true, detail: String(result.detail).slice(0, 300) };
+    } catch (error) {
+      return { id: criterionId, met: false, detail: `Exit criterion ${criterionId} could not be evaluated: ${error instanceof Error ? error.message : 'unknown error'}.`.slice(0, 300) };
+    }
+  });
+}
+
+function mapTransition(record: Record<string, unknown>): StageTransition {
+  return {
+    id: String(record.id), projectId: String(record.project_id), fromStage: String(record.from_stage), toStage: String(record.to_stage),
+    criteria: parseJson(record.criteria_json, [] as ExitCriterionResult[]), createdAt: String(record.created_at),
+  };
+}
+
+/**
+ * Move an active project to the next stage of its playbook, only when every
+ * exit criterion of the current stage is met. Stages move one at a time and
+ * never backwards. The criteria results are stored with the transition.
+ */
+export function advanceStage(workspaceId: string, projectId: string, input: AdvanceStageInput, criteria: ExitCriteriaRegistry): { project: Project; transition: StageTransition } {
+  requireWorkspace(workspaceId);
+  return withTransaction(() => {
+    const state = readProjectState(workspaceId, projectId);
+    const { project, playbook } = state;
+    if (input.expectedStage !== undefined && input.expectedStage !== project.stage) throw new WorkspaceVersionConflict('The project changed stage since it was loaded.');
+    if (project.status !== 'active') throw new ProjectStageError(`Only an active project can change stage; this one is ${project.status}.`);
+    const current = playbook.stages.findIndex(stage => stage.id === project.stage);
+    const target = playbook.stages.findIndex(stage => stage.id === input.toStage);
+    if (target < 0) throw new ProjectStageError(`${String(input.toStage)} is not a stage of this playbook.`);
+    if (target <= current) throw new ProjectStageError('A project cannot return to the current or an earlier stage.');
+    if (target !== current + 1) throw new ProjectStageError(`Finish ${playbook.stages[current + 1].name} before moving to ${playbook.stages[target].name}.`);
+    const results = evaluateExitCriteria(state, criteria);
+    const unmet = results.filter(result => !result.met);
+    if (unmet.length) throw new ProjectStageError(`${playbook.stages[current].name} is not finished: ${unmet.map(result => result.detail).join(' ')}`, results);
+    const transitionId = id('stage'); const timestamp = now();
+    db().prepare('UPDATE projects SET stage = ?, updated_at = ? WHERE id = ? AND workspace_id = ?').run(input.toStage, timestamp, projectId, workspaceId);
+    db().prepare('INSERT INTO project_stage_transitions(id, workspace_id, project_id, from_stage, to_stage, criteria_json, created_at) VALUES(?, ?, ?, ?, ?, ?, ?)')
+      .run(transitionId, workspaceId, projectId, project.stage, input.toStage, JSON.stringify(results), timestamp);
+    const transition = row<Record<string, unknown>>(db().prepare('SELECT * FROM project_stage_transitions WHERE id = ?').get(transitionId));
+    return { project: readProjectRecord(workspaceId, projectId), transition: mapTransition(transition!) };
+  });
+}
+
+export function listStageTransitions(workspaceId: string, projectId: string): StageTransition[] {
+  requireWorkspace(workspaceId);
+  readProjectRecord(workspaceId, projectId);
+  return rows<Record<string, unknown>>(db().prepare('SELECT * FROM project_stage_transitions WHERE workspace_id = ? AND project_id = ? ORDER BY created_at, id').all(workspaceId, projectId)).map(mapTransition);
 }

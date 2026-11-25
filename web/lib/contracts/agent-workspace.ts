@@ -25,6 +25,8 @@ export interface AgentRun {
   status: AgentRunStatus;
   briefVersion: number;
   opportunityId: string | null;
+  /** Null for runs created before projects existed. */
+  projectId?: string | null;
   error: string | null;
   createdAt: string;
   updatedAt: string;
@@ -34,6 +36,8 @@ export interface AgentTask {
   id: string;
   runId: string;
   opportunityId: string | null;
+  /** Inherited from the run; null for older tasks. */
+  projectId?: string | null;
   assignedRole: WorkspaceAgentRole;
   objective: string;
   status: AgentTaskStatus;

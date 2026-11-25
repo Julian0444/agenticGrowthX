@@ -1,0 +1,90 @@
+import type { AgentRun, AgentTask, WorkspaceAgentRole, WorkspaceOpportunity } from './agent-workspace';
+
+export type PlaybookKind = 'sponsor' | 'host';
+export type ProjectStatus = 'active' | 'paused' | 'completed' | 'cancelled';
+
+/** A budget whose amount may be unknown. Unknown stays null; it is never treated as zero. */
+export interface ProjectBudget {
+  amount: number | null;
+  currency: string;
+}
+
+export interface StageLimits {
+  maxTasks: number;
+  maxScoutPasses: number;
+  maxParallel: number;
+}
+
+/**
+ * One playbook stage. Exit criteria are IDs, not code: playbooks are stored as
+ * data and the IDs resolve to pure functions in an ExitCriteriaRegistry.
+ */
+export interface PlaybookStage {
+  id: string;
+  name: string;
+  allowedRoles: WorkspaceAgentRole[];
+  limits: StageLimits;
+  exitCriteria: string[];
+}
+
+/** An immutable, versioned stage template. A new version gets a new ID. */
+export interface Playbook {
+  id: string;
+  kind: PlaybookKind;
+  version: number;
+  stages: PlaybookStage[];
+}
+
+export interface Project {
+  id: string;
+  playbookId: string;
+  stage: string;
+  goal: string;
+  budget: ProjectBudget;
+  status: ProjectStatus;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CreateProjectInput {
+  playbookId: string;
+  goal: string;
+  budget: ProjectBudget;
+}
+
+/**
+ * What exit criteria can inspect. Opportunities are workspace-wide for now:
+ * they are not yet linked to a project.
+ */
+export interface ProjectState {
+  project: Project;
+  playbook: Playbook;
+  runs: AgentRun[];
+  tasks: AgentTask[];
+  opportunities: WorkspaceOpportunity[];
+}
+
+export interface ExitCriterionResult {
+  id: string;
+  met: boolean;
+  detail: string;
+}
+
+/** A pure function over project state. */
+export type ExitCriterion = (state: ProjectState) => { met: boolean; detail: string };
+export type ExitCriteriaRegistry = Readonly<Record<string, ExitCriterion>>;
+
+export interface StageTransition {
+  id: string;
+  projectId: string;
+  fromStage: string;
+  toStage: string;
+  criteria: ExitCriterionResult[];
+  createdAt: string;
+}
+
+export interface AdvanceStageInput {
+  toStage: string;
+  /** Optimistic check: the stage the caller last saw. */
+  expectedStage?: string;
+}
