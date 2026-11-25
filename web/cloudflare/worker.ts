@@ -1,9 +1,7 @@
 import { DurableObject } from 'cloudflare:workers';
 import { initialize, inWorkspace } from './storage';
 import * as repository from '../lib/server/workspace/repository';
-import { BrainbaseModelClient } from '../lib/server/agents/brainbase-client';
-import { AgentTaskYield } from '../lib/server/agents/model-client';
-import { dispatchClaimedTask } from '../lib/server/agents/dispatcher';
+import { brainbaseClientForClaim, generateCoverAndPreview, runNextTask, type CoverGenerator } from '../lib/server/pipeline/task-host';
 import { extractCompanyBrand, groundEventDesign, refreshCompanyBrand } from '../lib/server/taste/client';
 import { TASTE_OPPORTUNITIES } from '../lib/demo/taste-labs';
 import type { ResearchBrief } from '../lib/contracts/event-gtm';
@@ -56,23 +54,20 @@ export class EventWorkspace extends DurableObject<Env> {
     // Secrets belong to this deployment, never to browser bundles or model prompts.
     process.env.TASTE_API_KEY = env.TASTE_API_KEY ?? '';
   }
+  private async preparedMode(): Promise<boolean> {
+    return Boolean(await this.ctx.storage.get<boolean>('prepared-mode'));
+  }
+  private coverGenerator(demo: boolean): CoverGenerator {
+    return {
+      generate: async ({ fields, brand }) => {
+        const generated = await generateEventCover(this.ctx.storage, this.env.AI, fields, brand);
+        return { ...generated, url: `/api/${demo ? 'demo/' : ''}covers/${generated.id}`, provider: 'cloudflare-workers-ai' };
+      },
+    };
+  }
   private async createCover(id: string, opportunityId: string) {
-    const snapshot = repository.readWorkspaceSnapshot(id);
-    const draft = snapshot.drafts.find(item => item.opportunityId === opportunityId);
-    const brand = repository.readCompanyBrand(id);
-    if (!draft || !brand) throw new TypeError('Save the event and its company identity first.');
-    const generated = await generateEventCover(this.ctx.storage, this.env.AI, draft.fields, brand);
-    const demo = await this.ctx.storage.get<boolean>('prepared-mode');
-    const fields = { ...draft.fields, coverImageUrl: `/api/${demo ? 'demo/' : ''}covers/${generated.id}`, coverSource: 'generated' as const, coverPrompt: generated.prompt };
-    const updated = repository.updateDraft(id, draft.id, draft.version, fields, 'producer');
-    const previousPreview = snapshot.events.findLast(event => event.opportunityId === opportunityId && event.kind === 'preview.provisioned')?.metadata.url;
-    const previousId = typeof previousPreview === 'string' ? previousPreview.split('/').at(-1) : undefined;
-    const previous = previousId ? repository.readEventPreview(id, previousId) : null;
-    const preview = repository.provisionEventPreview(id, { opportunityId, fields, brand, design: previous?.design ?? null });
-    const previewUrl = `${demo ? '/demo' : ''}/preview/${preview.id}`;
-    const run = snapshot.runs[0];
-    if (run) repository.appendTimelineEvent(id, { runId: run.id, opportunityId, role: 'producer', kind: 'preview.provisioned', message: 'Your event cover and landing are ready.', metadata: { url: previewUrl, generatedCover: generated.id, provider: 'cloudflare-workers-ai', visibility: 'private' } });
-    return { draft: updated, previewUrl };
+    const demo = await this.preparedMode();
+    return generateCoverAndPreview(id, opportunityId, this.coverGenerator(demo), previewId => `${demo ? '/demo' : ''}/preview/${previewId}`);
   }
   async handle(request: Request): Promise<Response> {
     return inWorkspace(this.ctx.storage, async () => {
@@ -172,29 +167,26 @@ export class EventWorkspace extends DurableObject<Env> {
   }
   async alarm() {
     await inWorkspace(this.ctx.storage, async () => {
-      if (!this.env.BRAINBASE_API_KEY) return;
-      const claim = repository.claimNextTask(`cloudflare-${this.ctx.id.toString().slice(0, 12)}`, 15 * 60_000, true);
-      if (!claim) {
+      const apiKey = this.env.BRAINBASE_API_KEY;
+      if (!apiKey) return;
+      const demo = await this.preparedMode();
+      const result = await runNextTask({
+        workerId: `cloudflare-${this.ctx.id.toString().slice(0, 12)}`,
+        leaseMs: 15 * 60_000,
+        resumeOwned: true,
+        modelClient: claim => brainbaseClientForClaim(claim, { apiKey, requestBudget: 20, infrastructure: 'cloudflare', resume: true }),
+        coverGenerator: this.coverGenerator(demo),
+        previewPath: previewId => `${demo ? '/demo' : ''}/preview/${previewId}`,
+        // An alarm survives restarts and revisits a leased task if the instance exits.
+        onClaimed: () => this.ctx.storage.setAlarm(Date.now() + 15 * 60_000),
+      });
+      if (result.outcome === 'idle') {
         const pending = repository.readWorkspaceSnapshot(repository.getDemoWorkspaceId()).tasks.some(task => task.status === 'running');
         if (pending) await this.ctx.storage.setAlarm(Date.now() + 60_000);
         return;
       }
-      // An alarm survives restarts and revisits a leased task if the instance exits.
-      await this.ctx.storage.setAlarm(Date.now() + 15 * 60_000);
-      const previousThread = claim.runEvents.findLast(event => event.kind === 'brainbase.started' && event.metadata.taskId === claim.id)?.metadata.threadId;
-      const client = new BrainbaseModelClient({ apiKey: this.env.BRAINBASE_API_KEY, taskId: claim.id, requestBudget: 20, resumeThreadId: typeof previousThread === 'string' ? previousThread : undefined, onThread: threadId => {
-        repository.appendTimelineEvent(claim.workspaceId, { runId: claim.runId, opportunityId: claim.opportunityId, role: claim.assignedRole, kind: 'brainbase.started', message: `${claim.assignedRole} started work in Brainbase.`, metadata: { threadId, taskId: claim.id, provider: 'brainbase', infrastructure: 'cloudflare' } });
-      } });
-      try { await dispatchClaimedTask(claim, { client, repository: { completeAgentTask: repository.completeAgentTask, failTask: repository.failTask } }); }
-      catch (error) {
-        if (error instanceof AgentTaskYield) { await this.ctx.storage.setAlarm(Date.now() + 1000); return; }
-        // The dispatcher persists actual task failures.
-      }
-      const snapshot = repository.readWorkspaceSnapshot(claim.workspaceId);
-      if (claim.assignedRole === 'producer' && claim.opportunityId && snapshot.tasks.find(task => task.id === claim.id)?.status === 'succeeded') {
-        try { await this.createCover(claim.workspaceId, claim.opportunityId); }
-        catch (error) { repository.appendTimelineEvent(claim.workspaceId, { runId: claim.runId, opportunityId: claim.opportunityId, role: 'producer', kind: 'cover.failed', message: 'The event is saved. Its cover can be retried from the event profile.', metadata: { error: error instanceof Error ? error.message : 'Image generation unavailable' } }); }
-      }
+      if (result.outcome === 'yielded') { await this.ctx.storage.setAlarm(Date.now() + 1000); return; }
+      const snapshot = repository.readWorkspaceSnapshot(result.claim.workspaceId);
       if (snapshot.tasks.some(task => task.status === 'queued')) await this.ctx.storage.setAlarm(Date.now() + 1000);
       else if (snapshot.tasks.some(task => task.status === 'running')) await this.ctx.storage.setAlarm(Date.now() + 60_000);
       else await this.ctx.storage.deleteAlarm();
