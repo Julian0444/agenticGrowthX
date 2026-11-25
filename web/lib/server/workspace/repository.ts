@@ -946,7 +946,11 @@ export function readProjectState(workspaceId: string, projectId: string): Projec
   const runs = rows<Record<string, unknown>>(db().prepare('SELECT * FROM runs WHERE workspace_id = ? AND project_id = ? ORDER BY created_at').all(workspaceId, projectId)).map(mapRun);
   const tasks = rows<Record<string, unknown>>(db().prepare('SELECT * FROM tasks WHERE workspace_id = ? AND project_id = ? ORDER BY created_at').all(workspaceId, projectId)).map(mapTask);
   const opportunities = rows<Record<string, unknown>>(db().prepare('SELECT * FROM opportunities WHERE workspace_id = ? ORDER BY created_at').all(workspaceId)).map(mapOpportunity);
-  return { project, playbook, runs, tasks, opportunities };
+  const briefRecord = row<{ data_json: string }>(db().prepare('SELECT data_json FROM brief_versions WHERE workspace_id = ? ORDER BY version DESC LIMIT 1').get(workspaceId));
+  const drafts = rows<Record<string, unknown>>(db().prepare(`SELECT d.* FROM drafts d
+    JOIN (SELECT opportunity_id, MAX(version) AS version FROM drafts WHERE workspace_id = ? GROUP BY opportunity_id) latest
+    ON latest.opportunity_id = d.opportunity_id AND latest.version = d.version WHERE d.workspace_id = ? ORDER BY d.updated_at DESC`).all(workspaceId, workspaceId)).map(mapDraft);
+  return { project, playbook, brief: briefRecord ? parseJson(briefRecord.data_json, null as ResearchBrief | null) : null, runs, tasks, opportunities, drafts };
 }
 
 /**

@@ -1,4 +1,5 @@
-import type { AgentRun, AgentTask, WorkspaceAgentRole, WorkspaceOpportunity } from './agent-workspace';
+import type { AgentRun, AgentTask, EventDraftRecord, WorkspaceAgentRole, WorkspaceOpportunity } from './agent-workspace';
+import type { ResearchBrief } from './event-gtm';
 
 export type PlaybookKind = 'sponsor' | 'host';
 export type ProjectStatus = 'active' | 'paused' | 'completed' | 'cancelled';
@@ -53,15 +54,19 @@ export interface CreateProjectInput {
 }
 
 /**
- * What exit criteria can inspect. Opportunities are workspace-wide for now:
- * they are not yet linked to a project.
+ * What exit criteria can inspect. Opportunities and drafts are workspace-wide
+ * for now: they are not yet linked to a project.
  */
 export interface ProjectState {
   project: Project;
   playbook: Playbook;
+  /** The workspace's latest brief, or null before one is saved. */
+  brief: ResearchBrief | null;
   runs: AgentRun[];
   tasks: AgentTask[];
   opportunities: WorkspaceOpportunity[];
+  /** The latest version of each draft. */
+  drafts: EventDraftRecord[];
 }
 
 export interface ExitCriterionResult {
