@@ -157,17 +157,20 @@ export function decideApproval(workspaceId: string, approvalId: string, input: {
  */
 export function reviseApproval(workspaceId: string, approvalId: string, input: { payload: Record<string, unknown>; summary?: string; revisedBy: string }, now: Date = new Date()): ApprovalRequest {
   requireWorkspace(workspaceId);
-  return withTransaction(() => {
-    const approval = readApproval(workspaceId, approvalId);
-    if (approval.status !== 'pending' && approval.status !== 'approved') throw new ApprovalStateError(`A ${approval.status} request cannot be edited.`);
-    if (readExecution(workspaceId, approvalId)) throw new ApprovalStateError('This request has already run.');
-    db().prepare(`UPDATE approval_requests SET status = 'superseded', updated_at = ? WHERE id = ?`).run(now.toISOString(), approvalId);
-    return insertApprovalRequest(workspaceId, {
-      kind: approval.kind, payload: input.payload, summary: input.summary ?? approval.summary, recipient: approval.recipient, channel: approval.channel, account: approval.account,
-      cost: approval.cost, requestedBy: `edit:${shortText(input.revisedBy, 'revisedBy', 80)}`, projectId: approval.projectId, opportunityId: approval.opportunityId,
-      taskId: approval.taskId, scheduledFor: approval.scheduledFor, supersedesId: approval.id,
-    }, now);
-  });
+  return withTransaction(() => applyRevision(workspaceId, approvalId, input, now));
+}
+
+/** reviseApproval without its own transaction, for callers already inside one. */
+export function applyRevision(workspaceId: string, approvalId: string, input: { payload: Record<string, unknown>; summary?: string; revisedBy: string }, now: Date = new Date()): ApprovalRequest {
+  const approval = readApproval(workspaceId, approvalId);
+  if (approval.status !== 'pending' && approval.status !== 'approved') throw new ApprovalStateError(`A ${approval.status} request cannot be edited.`);
+  if (readExecution(workspaceId, approvalId)) throw new ApprovalStateError('This request has already run.');
+  db().prepare(`UPDATE approval_requests SET status = 'superseded', updated_at = ? WHERE id = ?`).run(now.toISOString(), approvalId);
+  return insertApprovalRequest(workspaceId, {
+    kind: approval.kind, payload: input.payload, summary: input.summary ?? approval.summary, recipient: approval.recipient, channel: approval.channel, account: approval.account,
+    cost: approval.cost, requestedBy: `edit:${shortText(input.revisedBy, 'revisedBy', 80)}`, projectId: approval.projectId, opportunityId: approval.opportunityId,
+    taskId: approval.taskId, scheduledFor: approval.scheduledFor, supersedesId: approval.id,
+  }, now);
 }
 
 /** Mark pending requests past their expiry as expired. Returns how many. */

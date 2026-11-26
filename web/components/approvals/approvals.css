@@ -1,0 +1,51 @@
+/* Approvals: the same quiet language as the plan panel and projects. */
+
+.tg-approvals-button{display:flex;align-items:center;gap:7px;color:#575965;font-size:12px!important;padding:6px 0}
+.tg-approvals-button>b{font-weight:inherit}
+.tg-approvals-button>svg{color:#9aa0ad}
+.tg-approvals-button:hover{color:#24252b}
+.tg-approvals-button>span{font-size:9px;background:#f3f3f6;border-radius:4px;padding:1px 5px;min-width:15px;line-height:1.4;color:#7c8394}
+.tg-approvals-button[data-waiting=true]>span{background:#c89543;color:#fff}
+
+.tg-approvals{display:grid;gap:18px;padding:30px 30px 26px}
+.tg-approvals-heading h2{font-size:26px;font-weight:550;letter-spacing:-.03em;margin:0}
+.tg-approvals-heading p{color:#6c707c;font-size:12px;line-height:1.55;margin:6px 0 0;max-width:46ch}
+.tg-approvals-notice{font-size:12px;color:#3f6a46;background:#f3f8f3;border:1px solid #d9e8da;border-radius:8px;padding:10px 12px;margin:0}
+.tg-approvals-empty{color:#8a8e99;font-size:12px;border:1px dashed #e1e3ea;border-radius:10px;padding:18px;text-align:center}
+.tg-approvals-list{display:grid;gap:12px}
+
+.tg-approval-card{border:1px solid #e3e5ec;border-radius:12px;padding:16px;background:#fff;display:grid;gap:12px;min-width:0}
+.tg-approval-head{display:flex;justify-content:space-between;align-items:center;gap:10px}
+.tg-approval-kind{display:inline-flex;align-items:center;gap:6px;font-size:11px;font-weight:600;color:#40434e}
+.tg-approval-kind svg{color:#8b92a6}
+.tg-approval-status{font-size:10px;color:#9a713b;background:#fbf6ee;border:1px solid #f0e2cb;border-radius:6px;padding:2px 7px}
+.tg-approval-card[data-status=executed] .tg-approval-status{color:#4f7855;background:#f3f8f3;border-color:#d9e8da}
+.tg-approval-facts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 14px;margin:0}
+.tg-approval-facts div{min-width:0}
+.tg-approval-facts dt{font-size:9px;letter-spacing:.06em;text-transform:uppercase;color:#9aa0ad}
+.tg-approval-facts dd{margin:2px 0 0;font-size:12px;color:#343641;overflow-wrap:anywhere}
+.tg-approval-content{border-top:1px solid #f0f1f4;padding-top:12px;min-width:0}
+.tg-approval-subject{font-size:13px;font-weight:600;color:#2b2c33;margin:0 0 8px;overflow-wrap:anywhere}
+.tg-approval-body{white-space:pre-wrap;overflow-wrap:anywhere;font-family:inherit;font-size:12px;line-height:1.6;color:#4b4f5c;margin:0;background:#fafafb;border-radius:8px;padding:12px;max-height:280px;overflow:auto}
+.tg-approval-note{font-size:10px;color:#8a8e99;margin:8px 0 0;line-height:1.5}
+.tg-approval-actions{display:flex;flex-wrap:wrap;gap:8px}
+.tg-approval-actions .tg-primary,.tg-approval-actions .tg-secondary{min-height:36px;padding:8px 13px!important;font-size:12px!important;gap:6px}
+.tg-approval-edit{display:grid;gap:10px}
+.tg-approval-edit label{display:grid;gap:5px;font-size:11px;color:#5e6372}
+.tg-approval-edit input,.tg-approval-edit textarea{font:inherit;font-size:12px;border:1px solid #dedfe6;border-radius:8px;padding:9px 10px;color:#2b2c33;background:#fff;width:100%;box-sizing:border-box;resize:vertical}
+.tg-approval-edit input:focus,.tg-approval-edit textarea:focus{outline:2px solid #aab3e3;outline-offset:1px}
+.tg-approval-result{font-size:11px;color:#4f7855;margin:0}
+.tg-approval-error{font-size:11px;color:#a4572f;margin:0}
+
+.tg-approvals-recent h3{font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:#9aa0ad;margin:0 0 8px;font-weight:600}
+.tg-approvals-recent ul{list-style:none;margin:0;padding:0;display:grid;gap:6px}
+.tg-approvals-recent li{display:flex;justify-content:space-between;gap:12px;font-size:11px;color:#5e6372;border-bottom:1px solid #f0f1f4;padding-bottom:6px;min-width:0}
+.tg-approvals-recent li>span:first-child{overflow-wrap:anywhere;min-width:0}
+.tg-approvals-recent li>span:last-child{white-space:nowrap;color:#8a8e99}
+
+@media(max-width:720px){
+  .tg-approvals-button>b{display:none}
+  .tg-approval-facts{grid-template-columns:1fr}
+  .tg-approvals{padding:22px 16px 18px}
+  .tg-approvals-heading{padding-right:36px}
+}

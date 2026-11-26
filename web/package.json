@@ -12,7 +12,7 @@
     "worker": "node --env-file-if-exists=.env.local --import tsx scripts/run-agent-worker.ts",
     "typecheck": "tsc --noEmit",
     "test": "node --import tsx --test tests/*.test.ts",
-    "test:browser": "node tests/browser-projects.mjs && node tests/browser-discovered.mjs",
+    "test:browser": "node tests/browser-projects.mjs && node tests/browser-discovered.mjs && node tests/browser-approvals.mjs",
     "test:browser:legacy": "node tests/browser-smoke.mjs",
     "lint": "eslint .",
     "build:cloudflare": "node scripts/copy-maplibre-worker.mjs && node --import tsx scripts/export-cloudflare-catalog.ts && vite build --config cloudflare/vite.config.ts",
