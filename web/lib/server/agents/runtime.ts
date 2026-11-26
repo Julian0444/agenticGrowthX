@@ -1,5 +1,3 @@
-import { isIP } from 'node:net';
-import { lookup } from '@growthx/dns';
 import type {
   AgentRun, AgentTask, AgentTimelineEvent, EventDraftFields, EventDraftRecord,
   WorkspaceAgentRole, WorkspaceOpportunity,
@@ -15,6 +13,8 @@ import { TASTE_OPPORTUNITIES, budgetRange } from '../../demo/taste-labs';
 import type { EventDesignBrief } from '../../contracts/company-brand';
 import type { ExitCriterionResult, ProjectState } from '../../contracts/project';
 import { PLAYBOOK_EXIT_CRITERIA } from '../pipeline/playbooks';
+import { ToolBudgetExhausted } from '../discovery/budget';
+import { safeFetchPage } from '../discovery/fetch';
 
 export interface ClaimedAgentTask {
   workspaceId: string;
@@ -186,7 +186,6 @@ function projectView(context: ClaimedAgentTask): Record<string, unknown> | null 
     nextStage: next ? { id: next.id, name: next.name } : null,
   };
 }
-const MAX_FETCH_BYTES = 192 * 1024;
 const MAX_SOURCE_FETCH_ATTEMPTS = 2;
 
 function object(value: unknown): value is Record<string, unknown> {
@@ -283,62 +282,6 @@ function canonicalCountryFilter(value: string): string {
   return aliases[normalized] ?? value.trim();
 }
 
-function safeUrl(candidate: string): URL | null {
-  try {
-    const url = new URL(candidate);
-    if (url.protocol !== 'https:' || url.username || url.password || isIP(url.hostname) || (url.port && url.port !== '443')) return null;
-    return url;
-  } catch { return null; }
-}
-
-function isPublicAddress(address: string): boolean {
-  const version = isIP(address);
-  if (version === 4) {
-    const parts = address.split('.').map(Number);
-    const [a, b] = parts;
-    return !(a === 0 || a === 10 || a === 127 || a >= 224 || (a === 169 && b === 254)
-      || (a === 172 && b >= 16 && b <= 31) || (a === 192 && (b === 0 || b === 88 || b === 168))
-      || (a === 198 && b === 51) || (a === 203 && b === 0)
-      || (a === 100 && b >= 64 && b <= 127) || (a === 198 && (b === 18 || b === 19)));
-  }
-  if (version === 6) {
-    const normalized = address.toLowerCase();
-    if (normalized.startsWith('::ffff:') || normalized.startsWith('0:0:0:0:0:ffff:')) return false;
-    return normalized === '::1' || normalized === '::' ? false
-      : !(normalized.startsWith('fc') || normalized.startsWith('fd') || /^fe[89ab]/.test(normalized) || normalized.startsWith('ff')
-        || normalized.startsWith('2001:db8:') || normalized.startsWith('2001:2:') || normalized.startsWith('2001::'));
-  }
-  return false;
-}
-
-async function assertPublicHost(url: URL): Promise<void> {
-  const records = await lookup(url.hostname, { all: true, verbatim: true });
-  if (!records.length || records.some(record => !isPublicAddress(record.address))) throw new Error('The source host does not resolve only to public addresses.');
-}
-
-async function readLimited(response: Response): Promise<string> {
-  const declared = Number(response.headers.get('content-length'));
-  if (Number.isFinite(declared) && declared > MAX_FETCH_BYTES) throw new Error('The source page is larger than the allowed limit.');
-  if (!response.body) return '';
-  const reader = response.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  try {
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      total += value.byteLength;
-      if (total > MAX_FETCH_BYTES) { await reader.cancel(); throw new Error('The source page is larger than the allowed limit.'); }
-      chunks.push(value);
-    }
-  } finally { reader.releaseLock(); }
-  const text = new TextDecoder('utf-8', { fatal: false, ignoreBOM: false }).decode(Buffer.concat(chunks));
-  return text.replace(/<script\b[^>]*>[\s\S]*?<\/script\s*>/gi, ' ')
-    .replace(/<style\b[^>]*>[\s\S]*?<\/style\s*>/gi, ' ')
-    .replace(/<[^>]+>/g, ' ').replace(/&nbsp;/gi, ' ').replace(/&amp;/gi, '&')
-    .replace(/&quot;/gi, '"').replace(/&#39;/gi, "'").replace(/\s+/g, ' ').slice(0, 12_000);
-}
-
 async function fetchCatalogSource(
   eventId: string,
   question: string,
@@ -359,36 +302,18 @@ async function fetchCatalogSource(
   if (!sourceCandidates.length) throw new Error('There is no catalog-linked URL to inspect; verification remains pending.');
   let lastError = 'No catalog-linked source could be fetched.';
   for (const source of sourceCandidates) {
-    const parsed = safeUrl(source);
-    if (!parsed) continue;
     try {
-      await assertPublicHost(parsed);
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 8_000);
-      let response: Response;
-      try { response = await fetcher(parsed, { redirect: 'manual', signal: controller.signal, headers: { accept: 'text/html,text/plain;q=0.8' } }); }
-      finally { clearTimeout(timer); }
-      if (response.status >= 300 && response.status < 400) {
-        const location = response.headers.get('location');
-        if (!location) throw new Error('The source redirected without a location.');
-        const redirected = new URL(location, parsed);
-        if (redirected.hostname !== parsed.hostname || redirected.protocol !== 'https:' || redirected.username || redirected.password || (redirected.port && redirected.port !== '443')) throw new Error('Cross-host, insecure, or non-standard-port redirects are not allowed.');
-        await assertPublicHost(redirected);
-        const redirectController = new AbortController();
-        const redirectTimer = setTimeout(() => redirectController.abort(), 8_000);
-        try { response = await fetcher(redirected, { redirect: 'manual', signal: redirectController.signal, headers: { accept: 'text/html,text/plain;q=0.8' } }); }
-        finally { clearTimeout(redirectTimer); }
-      }
-      if (!response.ok) throw new Error(`Source returned HTTP ${response.status}.`);
-      const contentType = response.headers.get('content-type') ?? '';
-      if (!/text\/html|text\/plain/i.test(contentType)) throw new Error('The source is not HTML or plain text.');
-      const pageText = await readLimited(response);
-      if (!pageText.trim()) throw new Error('The source had no readable text.');
-      const fetchedAt = now().toISOString();
-      state.fetchedSources.set(parsed.href, { eventId, text: pageText, fetchedAt });
-      state.toolEvents.push({ role: 'scout', kind: 'source_fetched', message: `Fetched a catalog-linked source for review: ${parsed.hostname}.`, opportunityId: context.opportunity?.id ?? null, metadata: { eventId, sourceUrl: parsed.href, question: question.slice(0, 300), fetchedAt } });
-      return { eventId, sourceUrl: parsed.href, fetchedAt, pageText };
+      // The shared fetcher enforces HTTPS, public addresses, same-host redirects, size and time limits, and the source registry.
+      const page = await safeFetchPage(source, {
+        purpose: 'verify', fetcher, now,
+        budget: context.project ? { workspaceId: context.workspaceId, projectId: context.project.project.id } : undefined,
+      });
+      const sourceUrl = page.requestedUrl;
+      state.fetchedSources.set(sourceUrl, { eventId, text: page.text, fetchedAt: page.fetchedAt });
+      state.toolEvents.push({ role: 'scout', kind: 'source_fetched', message: `Fetched a catalog-linked source for review: ${new URL(sourceUrl).hostname}.`, opportunityId: context.opportunity?.id ?? null, metadata: { eventId, sourceUrl, question: question.slice(0, 300), fetchedAt: page.fetchedAt } });
+      return { eventId, sourceUrl, fetchedAt: page.fetchedAt, pageText: page.text };
     } catch (error) {
+      if (error instanceof ToolBudgetExhausted) throw error;
       lastError = error instanceof Error ? error.message : 'Source fetch failed.';
     }
   }
