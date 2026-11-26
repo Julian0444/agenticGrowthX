@@ -1081,7 +1081,7 @@ function answerWaitingTasks(workspaceId: string, projectId: string, triggerId: s
 }
 
 /** fireTrigger without its own transaction, for callers already inside one. */
-function applyTrigger(workspaceId: string, input: FireTriggerInput, keys: { runKey?: string; taskKey?: string } = {}): FireTriggerResult {
+export function applyTrigger(workspaceId: string, input: FireTriggerInput, keys: { runKey?: string; taskKey?: string } = {}): FireTriggerResult {
   if (!TRIGGER_KINDS.includes(input.kind)) throw new TypeError('Unknown trigger kind.');
   assertText(input.dedupeKey, 'dedupeKey', 300); assertText(input.objective, 'objective', 2000); assertText(input.message, 'message', 800);
   if (!input.payload || typeof input.payload !== 'object' || Array.isArray(input.payload)) throw new TypeError('Trigger payload must be an object.');

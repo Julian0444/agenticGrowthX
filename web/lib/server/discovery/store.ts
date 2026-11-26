@@ -184,6 +184,8 @@ export interface ObservationResult {
   created: boolean;
   /** How it was recognized as an existing event, if it was. */
   matchedBy: 'url' | 'similar_event' | null;
+  /** The event as it was before this observation; null when it was created. */
+  previous: DiscoveredEvent | null;
   claims: ClaimRecord[];
   /** Fields where sources now disagree. */
   conflicts: string[];
@@ -227,6 +229,7 @@ export function recordObservation(workspaceId: string, input: {
     record = db().prepare(`SELECT * FROM discovered_events WHERE id = ? AND workspace_id = ? AND status <> 'rejected'`).get(input.similarEventId, workspaceId) as Record<string, unknown> | undefined;
     if (record) matchedBy = 'similar_event';
   }
+  const previous = record ? mapEvent(record) : null;
   const timestamp = now();
   let created = false;
   if (!record) {
@@ -272,5 +275,5 @@ export function recordObservation(workspaceId: string, input: {
     if (found) observe(field, found.value, found.status, true);
   }
   for (const tier of extraction.sponsorTiers) observe('sponsorTier', tier.value, tier.status, false);
-  return { event: mapEvent(record), created, matchedBy, claims, conflicts };
+  return { event: mapEvent(record), created, matchedBy, previous, claims, conflicts };
 }

@@ -69,6 +69,11 @@ function mapSource(record: Record<string, unknown>): SourceRecord {
 
 /** Add or replace a registry entry. Crawling needs a positive rate limit and a crawl method. */
 export function saveSource(input: SourceSeed): SourceRecord {
+  return withTransaction(() => writeSource(input));
+}
+
+/** saveSource without its own transaction: lookups seed the registry, and they may already be inside one. */
+function writeSource(input: SourceSeed): SourceRecord {
   const domain = normalizeDomain(input.domain);
   if (!METHODS.includes(input.method)) throw new TypeError('Unknown source method.');
   if (!STATUSES.includes(input.status)) throw new TypeError('Unknown source status.');
@@ -79,20 +84,18 @@ export function saveSource(input: SourceSeed): SourceRecord {
   }
   if (input.evidenceUrl !== null && !/^https:\/\//.test(input.evidenceUrl)) throw new TypeError('Source evidence must be an HTTPS URL.');
   const timestamp = now();
-  return withTransaction(() => {
-    db().prepare(`INSERT INTO sources(id, domain, platform, method, status, tos_note, evidence_url, checked_at, rate_limit_per_minute, created_at, updated_at)
+  db().prepare(`INSERT INTO sources(id, domain, platform, method, status, tos_note, evidence_url, checked_at, rate_limit_per_minute, created_at, updated_at)
       VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(domain) DO UPDATE SET platform = excluded.platform, method = excluded.method, status = excluded.status, tos_note = excluded.tos_note,
         evidence_url = excluded.evidence_url, checked_at = excluded.checked_at, rate_limit_per_minute = excluded.rate_limit_per_minute, updated_at = excluded.updated_at`)
       .run(`source_${randomUUID()}`, domain, input.platform, input.method, input.status, input.tosNote, input.evidenceUrl, input.checkedAt, input.rateLimitPerMinute, timestamp, timestamp);
-    return mapSource(db().prepare('SELECT * FROM sources WHERE domain = ?').get(domain) as Record<string, unknown>);
-  });
+  return mapSource(db().prepare('SELECT * FROM sources WHERE domain = ?').get(domain) as Record<string, unknown>);
 }
 
 /** Insert the research seeds that are missing. Entries already present are left as they are. */
 export function ensureSources(): void {
   const present = new Set((db().prepare('SELECT domain FROM sources').all() as Array<{ domain: string }>).map(item => item.domain));
-  for (const seed of SOURCE_SEEDS) if (!present.has(seed.domain)) saveSource(seed);
+  for (const seed of SOURCE_SEEDS) if (!present.has(seed.domain)) writeSource(seed);
 }
 
 export function listSources(): SourceRecord[] {

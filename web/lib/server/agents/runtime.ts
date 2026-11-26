@@ -22,6 +22,7 @@ import { parseFeed } from '../discovery/feeds';
 import { renderPage, renderProviderFromEnv, type RenderProvider } from '../discovery/render-client';
 import { searchProviderFromEnv, webSearch, type SearchProvider } from '../discovery/search-client';
 import { canonicalUrl, listDiscoveredEvents, recordObservation } from '../discovery/store';
+import { changedFields, linkProjectEvent, notifyEventChanges } from '../discovery/changes';
 
 export interface ClaimedAgentTask {
   workspaceId: string;
@@ -207,6 +208,10 @@ function shiftDays(day: string, days: number): string {
 function discoveryEffects(context: ClaimedAgentTask, state: StagedState): CompleteAgentTaskInput['effects'] {
   return state.discoveries.map(discovery => () => {
     const result = recordObservation(context.workspaceId, discovery);
+    const projectId = context.project?.project.id ?? null;
+    if (projectId) linkProjectEvent(context.workspaceId, projectId, result.event.id);
+    // Other projects that rely on this event are woken; this project's Lead already follows up.
+    notifyEventChanges(context.workspaceId, result.event, changedFields(result), discovery.observedAt, { excludeProjectId: projectId });
     const title = result.event.title;
     const events = [{
       role: 'web_scout' as const, kind: 'discovery.event_recorded', opportunityId: null,

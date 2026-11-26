@@ -1,4 +1,4 @@
-import type { FireTriggerResult } from '../../contracts/trigger';
+import type { FireTriggerInput, FireTriggerResult } from '../../contracts/trigger';
 import { fireTrigger } from '../workspace/repository';
 
 // One helper per trigger kind. Each builds the dedupe key, a truthful timeline
@@ -48,23 +48,40 @@ export function fireSchedule(workspaceId: string, input: { projectId: string; sc
   });
 }
 
+export interface ClaimChangedInput {
+  projectId: string;
+  /** Readable name of what changed, such as the event title. */
+  subject: string;
+  /** Stable ID of the subject; used for the dedupe key when given. */
+  subjectId?: string;
+  field: string;
+  previous: string | null;
+  current: string;
+  sourceUrl: string;
+  observedAt: string;
+}
+
 /** A source reports a different value for a fact the project depends on. */
-export function fireClaimChanged(workspaceId: string, input: {
-  projectId: string; subject: string; field: string; previous: string | null; current: string; sourceUrl: string; observedAt: string;
-}): FireTriggerResult {
+export function fireClaimChanged(workspaceId: string, input: ClaimChangedInput): FireTriggerResult {
+  return fireTrigger(workspaceId, claimChangedTrigger(input));
+}
+
+/** The claim_changed trigger, for callers that fire it inside their own transaction. */
+export function claimChangedTrigger(input: ClaimChangedInput): FireTriggerInput {
   const subject = text(input.subject, 'subject', 200);
   const field = text(input.field, 'field', 80);
   const current = text(input.current, 'current', 500);
   const sourceUrl = text(input.sourceUrl, 'sourceUrl', 1_000);
   if (!/^https:\/\//.test(sourceUrl)) throw new TypeError('sourceUrl must be an HTTPS URL.');
   const observedAt = isoTime(input.observedAt, 'observedAt');
-  return fireTrigger(workspaceId, {
+  const subjectId = optionalText(input.subjectId, 'subjectId', 120);
+  return {
     kind: 'claim_changed', projectId: input.projectId,
-    payload: { subject, field, previous: optionalText(input.previous, 'previous', 500), current, sourceUrl, observedAt },
-    dedupeKey: `claim_changed:${input.projectId}:${subject}:${field}:${current}`,
+    payload: { subject, ...(subjectId ? { subjectId } : {}), field, previous: optionalText(input.previous, 'previous', 500), current, sourceUrl, observedAt },
+    dedupeKey: `claim_changed:${input.projectId}:${subjectId ?? subject}:${field}:${current}`.slice(0, 300),
     objective: `A fact this project depends on changed (${field} of ${subject}). Re-check the plans that rely on it and keep unconfirmed values unknown.`,
-    message: `A source reports a changed ${field}; it is not yet confirmed.`,
-  });
+    message: `A source reports a changed ${field} for ${subject.slice(0, 120)}; it is not yet confirmed.`,
+  };
 }
 
 /** A human decided an approval request. Approval alone does not mean anything was sent. */

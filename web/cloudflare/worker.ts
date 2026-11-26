@@ -2,6 +2,7 @@ import { DurableObject } from 'cloudflare:workers';
 import { initialize, inWorkspace } from './storage';
 import * as repository from '../lib/server/workspace/repository';
 import { brainbaseClientForClaim, generateCoverAndPreview, runNextTask, type CoverGenerator } from '../lib/server/pipeline/task-host';
+import { runDueSchedules } from '../lib/server/discovery/scheduler';
 import { createProjectFromRequest, listProjectSummaries, readProjectDetail } from '../lib/server/pipeline/project-api';
 import { extractCompanyBrand, groundEventDesign, refreshCompanyBrand } from '../lib/server/taste/client';
 import { TASTE_OPPORTUNITIES } from '../lib/demo/taste-labs';
@@ -198,14 +199,27 @@ export class EventWorkspace extends DurableObject<Env> {
       if (result.outcome === 'idle') {
         const pending = repository.readWorkspaceSnapshot(repository.ensureLocalWorkspace()).tasks.some(task => task.status === 'running');
         if (pending) await this.ctx.storage.setAlarm(Date.now() + 60_000);
+        else await this.runSchedules();
         return;
       }
       if (result.outcome === 'yielded') { await this.ctx.storage.setAlarm(Date.now() + 1000); return; }
       const snapshot = repository.readWorkspaceSnapshot(result.claim.workspaceId);
       if (snapshot.tasks.some(task => task.status === 'queued')) await this.ctx.storage.setAlarm(Date.now() + 1000);
       else if (snapshot.tasks.some(task => task.status === 'running')) await this.ctx.storage.setAlarm(Date.now() + 60_000);
-      else await this.ctx.storage.deleteAlarm();
+      else await this.runSchedules();
     });
+  }
+  /**
+   * The workspace's own scheduler: one Durable Object per workspace, so its
+   * alarm (not a global cron) runs due discovery sweeps and freshness checks,
+   * then sleeps until the next one is due.
+   */
+  private async runSchedules() {
+    const id = repository.ensureLocalWorkspace();
+    const result = await runDueSchedules(id);
+    if (result.sweeps.some(item => item.task?.status === 'queued')) { await this.ctx.storage.setAlarm(Date.now() + 1000); return; }
+    if (result.nextDueAt) await this.ctx.storage.setAlarm(Math.max(Date.now() + 60_000, Date.parse(result.nextDueAt)));
+    else await this.ctx.storage.deleteAlarm();
   }
 }
 

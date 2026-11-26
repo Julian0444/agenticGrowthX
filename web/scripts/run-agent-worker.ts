@@ -4,6 +4,7 @@ import { resolve } from 'node:path';
 import { AgentModelConfigurationError, AnthropicModelClient, type AgentModelClient } from '../lib/server/agents/model-client';
 import { brainbaseClientForClaim, runNextTask } from '../lib/server/pipeline/task-host';
 import { StubModelClient, stubModelEnabled } from '../lib/server/agents/stub-model-client';
+import { runAllDueSchedules } from '../lib/server/discovery/scheduler';
 
 function loadLocalEnvironment(): void {
   if (typeof process.loadEnvFile !== 'function') return;
@@ -42,6 +43,9 @@ async function runWorker(fallback?: AgentModelClient): Promise<void> {
   const maxTasks = parseMaxTasks();
   const once = process.argv.includes('--once');
   const pollMs = integerEnv('AGENT_WORKER_POLL_MS', 1_000, 250, 10_000);
+  // Discovery sweeps and freshness checks; 0 turns them off. --once never runs them.
+  const scheduleMs = once ? 0 : integerEnv('AGENT_SCHEDULE_POLL_MS', 15 * 60_000, 0, 24 * 60 * 60_000);
+  let nextScheduleAt = 0;
   // The stub provider (AGENT_MODEL_PROVIDER=stub) takes precedence so tests never reach a live model.
   const brainbaseKey = stubModelEnabled() ? undefined : process.env.BRAINBASE_API_KEY;
   let shouldStop = false;
@@ -51,6 +55,17 @@ async function runWorker(fallback?: AgentModelClient): Promise<void> {
 
   process.stdout.write(`Agent worker ready (provider ${brainbaseKey ? 'Brainbase' : fallback?.model ?? 'none'}, poll ${pollMs}ms).\n`);
   while (!shouldStop && (!maxTasks || processed < maxTasks)) {
+    if (scheduleMs && Date.now() >= nextScheduleAt) {
+      nextScheduleAt = Date.now() + scheduleMs;
+      for (const item of await runAllDueSchedules()) {
+        if (item.error) process.stderr.write(`Schedules for workspace ${item.workspaceId} failed: ${item.error}
+`);
+        else if (item.result && (item.result.sweeps.length || item.result.checks.length)) {
+          process.stdout.write(`Workspace ${item.workspaceId}: ${item.result.sweeps.length} discovery sweep(s) queued, ${item.result.checks.length} freshness check(s) run.
+`);
+        }
+      }
+    }
     const result = await runNextTask({
       workerId,
       leaseMs: 30 * 60_000,
