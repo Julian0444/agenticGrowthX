@@ -4,6 +4,7 @@ import { applyRevision, ApprovalStateError, decideApproval, listApprovals, readA
 import { executeApproval, type ExecutorProviders } from './executor';
 import { emailProviderForWorkspace } from './providers/email';
 import { lumaProviderFromEnv } from './providers/luma';
+import { socialProviderFromEnv } from './providers/social';
 
 // Request handling shared by the Next.js routes and the Cloudflare worker. A
 // decision is made by a signed-in person; an approved request that is due runs
@@ -13,7 +14,7 @@ import { lumaProviderFromEnv } from './providers/luma';
 export function providersFor(workspaceId: string): ExecutorProviders {
   let email: ExecutorProviders['email'] = null;
   try { email = emailProviderForWorkspace(workspaceId); } catch { email = null; }
-  return { email, luma: lumaProviderFromEnv() };
+  return { email, luma: lumaProviderFromEnv(), social: socialProviderFromEnv() };
 }
 
 export function listApprovalsForRequest(workspaceId: string, status?: string | null) {

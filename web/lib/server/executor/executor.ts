@@ -8,6 +8,7 @@ import { recordTaskEvent, WorkspaceNotFound } from '../workspace/repository';
 import { complianceFromEnv, prepareEmail, sentInLastDay, type ComplianceConfig } from './compliance';
 import { deliversRealEmail, type EmailProvider } from './providers/email';
 import type { LumaProvider } from './providers/luma';
+import type { SocialProvider } from './providers/social';
 
 // The only code that acts on the outside world. It runs an approval request
 // once, and only when: a person approved it, it has not expired, it is due,
@@ -19,6 +20,7 @@ import type { LumaProvider } from './providers/luma';
 export interface ExecutorProviders {
   email?: EmailProvider | null;
   luma?: LumaProvider | null;
+  social?: SocialProvider | null;
 }
 
 type Row = Record<string, unknown>;
@@ -47,6 +49,12 @@ function emailAction(workspaceId: string, approval: ApprovalRequest, providers: 
     return refuse('payload_changed', 'The draft changed after it was approved; approve the new version instead.');
   }
   if (!['draft', 'queued'].includes(String(message.status))) return refuse('not_approved', `The draft is ${String(message.status)} and cannot be sent.`);
+  // A scheduled follow-up stops once the contact has replied after it was requested.
+  if (approval.scheduledFor && db().prepare(`SELECT 1 FROM messages WHERE workspace_id = ? AND thread_id = ? AND direction = 'inbound' AND created_at > ?`).get(workspaceId, String(message.thread_id), approval.createdAt)) {
+    db().prepare(`UPDATE approval_requests SET status = 'rejected', decided_by = 'system:reply', decision_note = 'The contact replied, so this scheduled follow-up was withdrawn.', updated_at = ? WHERE id = ?`).run(now.toISOString(), approval.id);
+    db().prepare(`UPDATE messages SET status = 'cancelled', updated_at = ? WHERE id = ? AND workspace_id = ?`).run(now.toISOString(), email.messageId, workspaceId);
+    return refuse('replied', 'The contact replied, so this scheduled follow-up was withdrawn and not sent.');
+  }
   if (db().prepare('SELECT 1 FROM suppression_list WHERE workspace_id = ? AND address = ?').get(workspaceId, email.to.toLowerCase())) return refuse('suppressed', `${email.to} is on the suppression list.`);
   const provider = providers.email;
   if (!provider) return refuse('no_provider', 'No email provider is configured.');
@@ -103,6 +111,36 @@ function publishAction(workspaceId: string, approval: ApprovalRequest, providers
   };
 }
 
+function socialAction(workspaceId: string, approval: ApprovalRequest, providers: ExecutorProviders): Refusal | Action {
+  const payload = approval.payload as { campaignAssetId?: string; channel?: string; title?: string; body?: string };
+  if (typeof payload.campaignAssetId !== 'string' || typeof payload.body !== 'string') return refuse('payload_changed', 'The approved payload is not a complete asset.');
+  const asset = db().prepare('SELECT * FROM campaign_assets WHERE id = ? AND workspace_id = ? AND approval_id = ?').get(payload.campaignAssetId, workspaceId, approval.id) as Row | undefined;
+  if (!asset) return refuse('payload_changed', 'The asset changed or was replaced after approval.');
+  const content = JSON.parse(String(asset.content_json)) as { title: string; body: string };
+  if (content.body !== payload.body || content.title !== payload.title) return refuse('payload_changed', 'The asset copy changed after approval; approve the new version instead.');
+  const provider = providers.social;
+  if (!provider) return refuse('no_provider', 'Social API posting is switched on but no posting adapter exists yet; turn SOCIAL_API_POSTING off to use copy-ready reminders.');
+  const assetId = String(asset.id);
+  return {
+    provider: provider.name,
+    claim: () => undefined,
+    perform: async () => {
+      const result = await provider.publish({ channel: String(payload.channel), title: String(payload.title), body: payload.body! });
+      return { externalId: null, externalUrl: null, simulated: false, result: { ...result, channel: payload.channel } };
+    },
+    succeeded: (_result, finished) => {
+      db().prepare(`UPDATE campaign_assets SET status = 'done', updated_at = ? WHERE id = ?`).run(finished, assetId);
+      recordTaskEvent(workspaceId, approval.taskId, {
+        role: 'system', kind: 'campaign.asset_ready', opportunityId: approval.opportunityId,
+        message: `It is time to post "${String(payload.title)}" on ${String(payload.channel)}. The approved copy is ready to paste; the app did not post it.`,
+        metadata: { approvalId: approval.id, campaignAssetId: assetId, channel: payload.channel, mode: 'copy_ready' },
+      });
+      return null;
+    },
+    failed: finished => { db().prepare(`UPDATE campaign_assets SET status = 'failed', updated_at = ? WHERE id = ?`).run(finished, assetId); },
+  };
+}
+
 /** Checks that must all pass before anything runs. Call inside a transaction. */
 function preflight(workspaceId: string, approval: ApprovalRequest, providers: ExecutorProviders, now: Date, compliance: ComplianceConfig): Refusal | Action {
   if (approval.status !== 'approved') return refuse('not_approved', `This request is ${approval.status}; only an approved request can run.`);
@@ -114,7 +152,7 @@ function preflight(workspaceId: string, approval: ApprovalRequest, providers: Ex
   if (payloadHash(approval.payload) !== approval.payloadHash) return refuse('payload_changed', 'The stored payload no longer matches what was approved.');
   if (approval.kind === 'send_email') return emailAction(workspaceId, approval, providers, now, compliance);
   if (approval.kind === 'publish_event') return publishAction(workspaceId, approval, providers);
-  return refuse('no_provider', `Nothing can run ${approval.kind} yet.`);
+  return socialAction(workspaceId, approval, providers);
 }
 
 /**

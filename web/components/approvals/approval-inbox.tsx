@@ -32,7 +32,7 @@ export function ApprovalInbox({ approvals, error, onDecide, onRevise }: {
       <h3>Recent</h3>
       <ul>{recent.map(item => <li key={item.id} data-status={item.status}>
         <span>{item.summary}</span>
-        <span>{item.status === 'executed' ? (item.execution?.simulated ? 'Run in demo mode · not delivered' : 'Sent') : item.status === 'failed' ? 'Failed' : item.status === 'approved' ? 'Approved · scheduled' : item.status.charAt(0).toUpperCase() + item.status.slice(1)}</span>
+        <span>{item.status === 'executed' ? (item.execution?.result?.mode === 'copy_ready' ? 'Ready to post · you post it' : item.execution?.simulated ? 'Run in demo mode · not delivered' : 'Sent') : item.status === 'failed' ? 'Failed' : item.status === 'approved' ? 'Approved · scheduled' : item.status.charAt(0).toUpperCase() + item.status.slice(1)}</span>
       </li>)}</ul>
     </section>}
   </div>;

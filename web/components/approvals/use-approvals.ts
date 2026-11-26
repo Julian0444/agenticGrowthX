@@ -22,9 +22,11 @@ const fetchApprovals = () => request<{ approvals: ApprovalItem[] }>('/api/approv
 export function outcomeText(outcome: ExecuteOutcome | null, status: ApprovalRequest['status']): string {
   if (status === 'rejected') return 'Rejected. Nothing was sent.';
   if (!outcome) return status === 'approved' ? 'Approved. It will be sent at its scheduled time.' : `This request is ${status}.`;
+  if (outcome.outcome === 'executed' && outcome.execution.result?.mode === 'copy_ready') return 'Approved. The copy is ready to post; the app does not post it for you.';
   if (outcome.outcome === 'executed') return outcome.execution.simulated ? 'Approved and run with the demo provider: nothing was delivered.' : 'Approved and sent.';
   if (outcome.outcome === 'already_executed') return 'This request already ran.';
   if (outcome.outcome === 'failed') return `Approved, but sending failed: ${outcome.execution.error ?? 'the provider refused it'}.`;
+  if (outcome.reason === 'scheduled') return 'Approved. It will run at its scheduled time.';
   return `Approved, but not sent: ${outcome.detail}`;
 }
 

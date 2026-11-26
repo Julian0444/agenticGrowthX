@@ -9,6 +9,10 @@ import { extractEvent } from './extract';
 import { safeFetchPage, UnsafeFetchError, type Resolver } from './fetch';
 import { SourceRefused } from './sources';
 import { listDiscoveredEvents, recordObservation } from './store';
+import type { ExecuteOutcome } from '../../contracts/approval';
+import { expireApprovals } from '../approvals/store';
+import { providersFor } from '../executor/api';
+import { executeDueApprovals, type ExecutorProviders } from '../executor/executor';
 
 // Scheduled discovery and freshness. Two kinds of work come due:
 //  - a discovery sweep per active project whose stage allows Web Scout: a
@@ -30,6 +34,8 @@ export interface ScheduleOptions {
   resolve?: Resolver;
   /** Freshness checks per call; the rest wait for the next tick. */
   maxChecks?: number;
+  /** Providers for due approved actions; defaults to the workspace's configured ones. */
+  providers?: ExecutorProviders;
 }
 
 export type FreshnessOutcome = 'verified' | 'changed' | 'no_event' | 'refused' | 'failed';
@@ -45,7 +51,9 @@ export interface FreshnessCheck {
 export interface ScheduleResult {
   sweeps: FireTriggerResult[];
   checks: FreshnessCheck[];
-  /** When the next sweep or check is due; null when nothing is scheduled. */
+  /** Approved actions that came due and ran (or were refused) in this tick. */
+  executions: Array<{ approvalId: string; result: ExecuteOutcome }>;
+  /** When the next sweep, check or scheduled action is due; null when nothing is scheduled. */
   nextDueAt: string | null;
 }
 
@@ -223,6 +231,9 @@ export function nextDueAt(workspaceId: string, now: Date): string | null {
     const due = nextCheckAt(event, lastCheck(workspaceId, event.id), now);
     if (due) times.push(due.getTime());
   }
+  const scheduled = db().prepare(`SELECT MIN(a.scheduled_for) AS next FROM approval_requests a LEFT JOIN executions e ON e.approval_id = a.id
+    WHERE a.workspace_id = ? AND a.status = 'approved' AND e.id IS NULL AND a.scheduled_for IS NOT NULL`).get(workspaceId) as { next: string | null } | undefined;
+  if (scheduled?.next) times.push(Date.parse(scheduled.next));
   return times.length ? new Date(Math.max(now.getTime(), Math.min(...times))).toISOString() : null;
 }
 
@@ -234,7 +245,10 @@ export async function runDueSchedules(workspaceId: string, options: ScheduleOpti
   for (const event of dueFreshnessChecks(workspaceId, clock()).slice(0, options.maxChecks ?? MAX_CHECKS_PER_RUN)) {
     checks.push(await reverifyEvent(workspaceId, event, options));
   }
-  return { sweeps, checks, nextDueAt: nextDueAt(workspaceId, clock()) };
+  // Approved, due actions run once each; pending ones past their expiry are expired.
+  expireApprovals(workspaceId, clock());
+  const executions = await executeDueApprovals(workspaceId, { providers: options.providers ?? providersFor(workspaceId), now: clock });
+  return { sweeps, checks, executions, nextDueAt: nextDueAt(workspaceId, clock()) };
 }
 
 /** Every workspace in this database (the local worker; a Durable Object holds one). */

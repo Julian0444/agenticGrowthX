@@ -145,6 +145,8 @@ export function decideApproval(workspaceId: string, approvalId: string, input: {
     }
     db().prepare(`UPDATE approval_requests SET status = ?, decided_by = ?, decided_at = ?, decision_note = ?, updated_at = ? WHERE id = ? AND status = 'pending'`)
       .run(input.decision, decidedBy, timestamp, input.note ? shortText(input.note, 'note', 1_000) : null, timestamp, approvalId);
+    // A campaign asset follows its approval: approved assets wait for their time; rejected ones are dropped.
+    db().prepare(`UPDATE campaign_assets SET status = ?, updated_at = ? WHERE workspace_id = ? AND approval_id = ?`).run(input.decision === 'approved' ? 'approved' : 'cancelled', timestamp, workspaceId, approvalId);
     const decided = readApproval(workspaceId, approvalId);
     return { approval: decided, trigger: wake(workspaceId, decided, input.decision) };
   });

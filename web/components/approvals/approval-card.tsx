@@ -67,7 +67,7 @@ export function ApprovalCard({ approval, onDecide, onRevise }: {
       {approval.kind === 'send_email' && <button type="button" className="tg-secondary" disabled={busy} onClick={() => setEditing(true)}><Pencil size={13} aria-hidden="true" />Edit</button>}
       <button type="button" className="tg-secondary" disabled={busy} onClick={() => void run(() => onDecide('rejected'))}><X size={13} aria-hidden="true" />Reject</button>
     </div>}
-    {approval.execution && <p className="tg-approval-result">{approval.execution.status === 'succeeded' ? (approval.execution.simulated ? 'Run with the demo provider: nothing was delivered.' : `Sent from ${approval.account}.`) : approval.execution.status === 'failed' ? `Sending failed: ${approval.execution.error ?? 'the provider refused it'}.` : 'Sending…'}</p>}
+    {approval.execution && <p className="tg-approval-result">{approval.execution.status === 'succeeded' ? (approval.execution.result?.mode === 'copy_ready' ? 'Ready to post: copy the text above and post it yourself.' : approval.execution.simulated ? 'Run with the demo provider: nothing was delivered.' : `Sent from ${approval.account}.`) : approval.execution.status === 'failed' ? `Sending failed: ${approval.execution.error ?? 'the provider refused it'}.` : 'Sending…'}</p>}
     {message && <p className="tg-approval-result" role="status">{message}</p>}
     {error && <p className="tg-approval-error" role="alert">{error}</p>}
   </article>;

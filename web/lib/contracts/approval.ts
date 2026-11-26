@@ -90,5 +90,5 @@ export interface ExecutionRecord {
 export type ExecuteOutcome =
   | { outcome: 'executed'; execution: ExecutionRecord }
   | { outcome: 'already_executed'; execution: ExecutionRecord }
-  | { outcome: 'refused'; reason: 'not_approved' | 'expired' | 'payload_changed' | 'scheduled' | 'suppressed' | 'no_provider' | 'cap_reached' | 'not_configured'; detail: string }
+  | { outcome: 'refused'; reason: 'not_approved' | 'expired' | 'payload_changed' | 'scheduled' | 'suppressed' | 'no_provider' | 'cap_reached' | 'not_configured' | 'replied'; detail: string }
   | { outcome: 'failed'; execution: ExecutionRecord };
