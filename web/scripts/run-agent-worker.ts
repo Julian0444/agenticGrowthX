@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { resolve } from 'node:path';
 import { AgentModelConfigurationError, AnthropicModelClient, type AgentModelClient } from '../lib/server/agents/model-client';
 import { brainbaseClientForClaim, runNextTask } from '../lib/server/pipeline/task-host';
+import { StubModelClient, stubModelEnabled } from '../lib/server/agents/stub-model-client';
 
 function loadLocalEnvironment(): void {
   if (typeof process.loadEnvFile !== 'function') return;
@@ -41,13 +42,14 @@ async function runWorker(fallback?: AgentModelClient): Promise<void> {
   const maxTasks = parseMaxTasks();
   const once = process.argv.includes('--once');
   const pollMs = integerEnv('AGENT_WORKER_POLL_MS', 1_000, 250, 10_000);
-  const brainbaseKey = process.env.BRAINBASE_API_KEY;
+  // The stub provider (AGENT_MODEL_PROVIDER=stub) takes precedence so tests never reach a live model.
+  const brainbaseKey = stubModelEnabled() ? undefined : process.env.BRAINBASE_API_KEY;
   let shouldStop = false;
   let processed = 0;
   process.once('SIGINT', () => { shouldStop = true; process.stderr.write('Stopping after the active agent task finishes.\n'); });
   process.once('SIGTERM', () => { shouldStop = true; process.stderr.write('Stopping after the active agent task finishes.\n'); });
 
-  process.stdout.write(`Agent worker ready (provider ${brainbaseKey ? 'Brainbase' : fallback?.model}, poll ${pollMs}ms).\n`);
+  process.stdout.write(`Agent worker ready (provider ${brainbaseKey ? 'Brainbase' : fallback?.model ?? 'none'}, poll ${pollMs}ms).\n`);
   while (!shouldStop && (!maxTasks || processed < maxTasks)) {
     const result = await runNextTask({
       workerId,
@@ -71,7 +73,7 @@ async function runWorker(fallback?: AgentModelClient): Promise<void> {
 try {
   loadLocalEnvironment();
   // Fail before claiming work when the model configuration is incomplete.
-  const client = process.env.BRAINBASE_API_KEY ? undefined : new AnthropicModelClient();
+  const client = stubModelEnabled() ? new StubModelClient() : process.env.BRAINBASE_API_KEY ? undefined : new AnthropicModelClient();
   void runWorker(client).catch(error => {
     process.stderr.write(`${error instanceof Error ? error.message : 'Agent worker failed.'}\n`);
     process.exitCode = 1;

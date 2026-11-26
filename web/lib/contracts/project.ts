@@ -95,3 +95,24 @@ export interface AdvanceStageInput {
   /** Optimistic check: the stage the caller last saw. */
   expectedStage?: string;
 }
+
+/** What the projects UI shows for one project. */
+export interface ProjectSummary {
+  project: Project;
+  kind: PlaybookKind;
+  stages: Array<{ id: string; name: string }>;
+  stageIndex: number;
+  /** Exit criteria of the current stage; empty for the final stage. */
+  criteria: ExitCriterionResult[];
+}
+
+export interface ProjectDetail extends ProjectSummary {
+  transitions: StageTransition[];
+}
+
+/** Body of POST /api/projects. A null budget amount means not decided yet. */
+export interface CreateProjectRequest {
+  kind: PlaybookKind;
+  goal: string;
+  budget: ProjectBudget;
+}

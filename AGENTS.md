@@ -29,7 +29,8 @@ Run from `web/`:
 | `pnpm typecheck` | Check strict TypeScript types. |
 | `pnpm lint` | Run ESLint with Next.js rules. |
 | `pnpm test` | Run Node tests through `tsx`. |
-| `pnpm test:browser` | Run Playwright smoke checks; requires Google Chrome and a running server. |
+| `pnpm test:browser` | Run the Playwright projects check; requires Google Chrome, a running server and `pnpm worker`, both with `AGENT_MODEL_PROVIDER=stub` and the same `EVENT_GTM_WORKSPACE_PATH`. |
+| `pnpm test:browser:legacy` | Old catalog smoke check; targets the retired research UI and currently fails. |
 
 Development/build scripts generate MapLibre assets in `web/public/maplibre/`.
 

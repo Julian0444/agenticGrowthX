@@ -90,7 +90,8 @@ export interface EventDraftRecord {
 }
 
 export interface WorkspaceSnapshot {
-  provider?: 'brainbase' | 'anthropic';
+  /** 'stub' is the deterministic test provider: it does no research. */
+  provider?: 'brainbase' | 'anthropic' | 'stub';
   workspaceId: string;
   demoMode: true;
   modelConfigured: boolean;

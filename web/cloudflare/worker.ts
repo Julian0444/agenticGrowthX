@@ -2,6 +2,7 @@ import { DurableObject } from 'cloudflare:workers';
 import { initialize, inWorkspace } from './storage';
 import * as repository from '../lib/server/workspace/repository';
 import { brainbaseClientForClaim, generateCoverAndPreview, runNextTask, type CoverGenerator } from '../lib/server/pipeline/task-host';
+import { createProjectFromRequest, listProjectSummaries, readProjectDetail } from '../lib/server/pipeline/project-api';
 import { extractCompanyBrand, groundEventDesign, refreshCompanyBrand } from '../lib/server/taste/client';
 import { TASTE_OPPORTUNITIES } from '../lib/demo/taste-labs';
 import type { ResearchBrief } from '../lib/contracts/event-gtm';
@@ -125,13 +126,16 @@ export class EventWorkspace extends DurableObject<Env> {
           }
           return Response.json({ mapping, workspace: { ...repository.readWorkspaceSnapshot(id), modelConfigured: Boolean(this.env.BRAINBASE_API_KEY) } });
         }
+        if (path === '/api/projects' && method === 'GET') return Response.json({ projects: listProjectSummaries(id) });
+        if (path === '/api/projects' && method === 'POST') return Response.json({ project: createProjectFromRequest(id, body) }, { status: 201 });
+        if (/^\/api\/projects\/[^/]+$/.test(path) && method === 'GET') return Response.json({ project: readProjectDetail(id, decodeURIComponent(path.split('/').at(-1)!)) });
         if (path === '/api/runs' && method === 'POST') {
           if (!this.env.BRAINBASE_API_KEY) return Response.json({ error: 'Connect Brainbase to start your event team.' }, { status: 503 });
           if (typeof body.objective !== 'string' || !body.objective.trim() || body.objective.length > 1200) throw new TypeError('Describe what you want your team to do.');
           const snapshot = repository.readWorkspaceSnapshot(id);
           if (snapshot.runs.some(run => ['running', 'queued'].includes(run.status))) return Response.json({ error: 'Your team is already working. Wait for this recommendation to finish.' }, { status: 409 });
           if (snapshot.runs.filter(run => Date.parse(run.createdAt) > Date.now() - 3_600_000).length >= 8) return Response.json({ error: 'This workspace has reached its hourly run limit.' }, { status: 429 });
-          const result = repository.createRun(id, { objective: body.objective, opportunityId: typeof body.opportunityId === 'string' ? body.opportunityId : undefined, idempotencyKey: typeof body.idempotencyKey === 'string' ? body.idempotencyKey : crypto.randomUUID() });
+          const result = repository.createRun(id, { objective: body.objective, opportunityId: typeof body.opportunityId === 'string' ? body.opportunityId : undefined, projectId: typeof body.projectId === 'string' ? body.projectId : null, idempotencyKey: typeof body.idempotencyKey === 'string' ? body.idempotencyKey : crypto.randomUUID() });
           await this.ctx.storage.setAlarm(Date.now() + 100);
           return Response.json(result, { status: 202 });
         }

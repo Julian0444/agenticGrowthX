@@ -17,10 +17,14 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'idempotencyKey is invalid.' }, { status: 400 });
     }
     if (body.objective !== undefined && (typeof body.objective !== 'string' || body.objective.length > 1200)) return NextResponse.json({ error: 'The request is too long.' }, { status: 400 });
+    if (body.projectId !== undefined && body.projectId !== null && (typeof body.projectId !== 'string' || body.projectId.length > 120)) {
+      return NextResponse.json({ error: 'projectId is invalid.' }, { status: 400 });
+    }
     const result = createRun(workspaceId, {
       opportunityId: body.opportunityId as string | undefined,
       objective: body.objective as string | undefined,
       idempotencyKey: body.idempotencyKey as string | undefined,
+      projectId: (body.projectId as string | null | undefined) ?? null,
     });
     return NextResponse.json(result, { status: 202 });
   } catch (error) {

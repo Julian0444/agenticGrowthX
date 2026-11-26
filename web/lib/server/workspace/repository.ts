@@ -1,4 +1,5 @@
 import { database as db, transaction as withTransaction } from '@growthx/storage';
+import { stubModelEnabled } from '../agents/stub-model-client';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import type { ResearchBrief } from '@/lib/contracts/event-gtm';
 import type {
@@ -426,7 +427,8 @@ export function readWorkspaceSnapshot(workspaceId: string): WorkspaceSnapshot {
     ON latest.opportunity_id = d.opportunity_id AND latest.version = d.version WHERE d.workspace_id = ? ORDER BY d.updated_at DESC`).all(workspaceId, workspaceId));
   return {
     workspaceId, demoMode: true,
-    modelConfigured: Boolean(process.env.BRAINBASE_API_KEY?.trim() || (process.env.ANTHROPIC_API_KEY?.trim() && process.env.ANTHROPIC_WORKSPACE_ID?.trim() && process.env.ANTHROPIC_MODEL?.trim())),
+    ...(stubModelEnabled() ? { provider: 'stub' as const } : {}),
+    modelConfigured: stubModelEnabled() || Boolean(process.env.BRAINBASE_API_KEY?.trim() || (process.env.ANTHROPIC_API_KEY?.trim() && process.env.ANTHROPIC_WORKSPACE_ID?.trim() && process.env.ANTHROPIC_MODEL?.trim())),
     latestBrief: brief ? parseJson(brief.data_json, null as ResearchBrief | null) : null,
     briefVersion: brief?.version ?? 0,
     opportunities: opportunityRows.map(mapOpportunity), runs: runRows.map(mapRun), tasks: taskRows.map(mapTask),

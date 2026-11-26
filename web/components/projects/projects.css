@@ -1,0 +1,64 @@
+/* Projects: same quiet language as the plan panel (taste-workspace.css). */
+
+/* Header entry point, sits beside "Your crew". */
+.tg-projects-button{display:flex;align-items:center;gap:7px;color:#575965;font-size:12px!important;padding:6px 0}
+.tg-projects-button>b{font-weight:inherit}
+.tg-projects-button>svg{color:#9aa0ad}
+.tg-projects-button:hover{color:#24252b}
+.tg-projects-button>span{font-size:9px;background:#f3f3f6;border-radius:4px;padding:1px 5px;min-width:15px;line-height:1.4;color:#7c8394}
+
+/* Stage bar in the plan panel, under "Your event plan." */
+.tg-stage-bar{background:#fff;padding:0 24px 24px}
+.tg-stage-head{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.tg-stage-head .tg-text-button{padding:0}
+.tg-stage-goal{font-size:12px;color:#5e6372;line-height:1.55!important;margin:8px 0 14px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.tg-stage-track{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:4px;list-style:none;margin:0;padding:0}
+.tg-stage-track>li{height:4px;border-radius:2px;background:#e7e8ed}
+.tg-stage-track>li[data-state=done]{background:#aab3e3}
+.tg-stage-track>li[data-state=current]{background:#606ccd}
+.tg-stage-track.is-compact{gap:3px;margin:12px 0 10px}
+.tg-stage-track.is-compact>li{height:3px}
+.tg-stage-now{display:flex;align-items:baseline;justify-content:space-between;gap:10px;margin-top:12px}
+.tg-stage-now strong{font-size:15px;font-weight:550;letter-spacing:-.02em;color:#343641}
+.tg-stage-now span{font-size:10px;color:#8a8e99;white-space:nowrap}
+.tg-stage-criteria{list-style:none;margin:10px 0 0;padding:0;display:grid;gap:7px}
+.tg-stage-criteria li{display:flex;gap:8px;align-items:flex-start;font-size:11px;line-height:1.55;color:#737885}
+.tg-stage-criteria li>svg{margin-top:3px;color:#b5b9c6}
+.tg-stage-criteria li[data-met=true]{color:#596175}
+.tg-stage-criteria li[data-met=true]>svg{color:#606ccd}
+.tg-stage-final{font-size:11px;color:#8a8e99;margin-top:10px}
+.tg-workspace[data-collapsed=true] .tg-stage-bar{display:none}
+
+/* Project sheet: list and New project form. */
+.tg-projects-panel .tg-new-project{margin-top:26px}
+.tg-project-form{margin-top:26px;padding:20px;border:1px solid #eaeaf0;border-radius:14px}
+.tg-project-form .tg-goals button{min-height:39px}
+.tg-app .tg-check{flex-direction:row;align-items:center;align-self:end;gap:9px;min-height:43px;font-weight:400;color:#626775;cursor:pointer}
+.tg-app .tg-check input{width:16px;height:16px;min-height:0;padding:0;accent-color:#606ccd;flex:none}
+.tg-project-form :is(input,textarea):disabled{background:#fafafb;color:#a0a3ad}
+.tg-project-form-actions{display:flex;gap:9px}
+.tg-project-form-actions .tg-primary{flex:1}
+.tg-project-list{display:grid;gap:10px;margin-top:24px}
+.tg-app .tg-project-row{display:block;width:100%;text-align:left;padding:17px;border:1px solid #eaeaf0;border-radius:14px;background:#fff;transition:border-color .16s,box-shadow .16s}
+.tg-app .tg-project-row:hover{border-color:#c3c8de;box-shadow:0 4px 12px #323d6a07}
+.tg-app .tg-project-row[aria-pressed=true]{border-color:#909bd2}
+.tg-project-row-top{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.tg-project-row-top small{font-size:10px;color:#606ccd}
+.tg-project-row>strong{display:block;font-size:14px;font-weight:520;line-height:1.45;letter-spacing:-.015em;color:#393b46;margin-top:9px}
+.tg-project-row-meta{display:flex;justify-content:space-between;gap:10px;font-size:10px;color:#8a8e99}
+
+/* Activity scope inside the crew sheet. */
+.tg-activity-scope{display:flex;gap:18px;border-bottom:1px solid #eeeef2;margin-top:22px}
+.tg-activity-scope button{padding:0 0 11px;position:relative;color:#9496a0;font-size:11px}
+.tg-activity-scope button[aria-pressed=true]{color:#343641}
+.tg-activity-scope button[aria-pressed=true]:after{content:'';position:absolute;bottom:-1px;height:2px;background:#606ccd;left:0;right:0;border-radius:2px}
+
+@media(max-width:720px){
+  .tg-stage-bar{padding:0 22px 22px}
+  /* Room for Your crew: icon and count only; the button keeps its accessible name. */
+  .tg-projects-button>b{display:none}
+  .tg-header-actions{gap:12px}
+  .tg-crew-button{white-space:nowrap}
+  .tg-project-form{padding:16px}
+  .tg-project-form-actions{flex-direction:column}
+}

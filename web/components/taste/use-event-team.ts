@@ -53,12 +53,12 @@ export function useEventTeam(preparedDemo = false) {
     await api('/api/briefs', { expectedVersion: snapshot.briefVersion, brief: { company: matchingBrand?.name || host, website: brief.website, objective: brief.goal === 'Partnerships' ? 'partnerships' : brief.goal === 'Community' ? 'feedback' : 'adoption', audience: brief.audience, topics: matchingBrand?.audience.join(', ') || brief.audience, geography: `${brief.city} first; worldwide alternatives when relevant`, from: brief.from, to: brief.to, preferences: brief.preferences, budget: brief.budget, currency: 'USD', constraints: 'Produce original event concepts, actionable sponsorship recommendations and editable event drafts. All owned dates, venues and costs are proposals. No sending, spending or public publishing.' } });
     return refresh();
   }, [ensure, refresh, brand]);
-  const askTeam = useCallback(async (objective: string, eventId?: string) => {
+  const askTeam = useCallback(async (objective: string, eventId?: string, projectId?: string | null) => {
     await ensure();
     const snapshot = await refresh();
     if (!snapshot.latestBrief) throw new Error('Finish your brief to start the event team.');
-    if (!snapshot.modelConfigured) throw new Error('Brainbase is not configured on this deployment yet.');
-    const result = await api<{ run: { id: string } }>('/api/runs', { objective, opportunityId: eventId ? mapping[eventId] ?? eventId : undefined, idempotencyKey: crypto.randomUUID() });
+    if (!snapshot.modelConfigured) throw new Error('No agent model is configured on this deployment yet.');
+    const result = await api<{ run: { id: string } }>('/api/runs', { objective, opportunityId: eventId ? mapping[eventId] ?? eventId : undefined, projectId: projectId ?? undefined, idempotencyKey: crypto.randomUUID() });
     activeRun.current = result.run.id; setRunning(true); setError(''); setAnswer('');
   }, [ensure, refresh, mapping]);
   async function retryRun() {
