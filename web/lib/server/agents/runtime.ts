@@ -5,7 +5,7 @@ import type {
 import { AGENT_ROLES } from '../../contracts/agent-workspace';
 import type { EventSummary, ResearchBrief, SearchFilters } from '../../contracts/event-gtm';
 import { getEventDetail, searchEvents } from '@growthx/catalog';
-import type { ClaimedTask, CompleteAgentTaskInput } from '../workspace/repository';
+import type { ClaimedTask, CompleteAgentTaskInput, TimelineEventInput } from '../workspace/repository';
 import { AgentModelRequestError, AgentTaskYield, AnthropicModelClient, type AnthropicContentBlock, type AnthropicMessage, type AnthropicTool, type AgentModelClient } from './model-client';
 import { getRoleDefinition } from './roles';
 import * as workspaceRepository from '../workspace/repository';
@@ -29,6 +29,8 @@ import { insertContact, insertOutboundDraft, insertThread, isSuppressed, listCon
 import { insertTerm, listTerms, readLabel, saveLabel, suppressAndWithdraw } from '../outreach/inbox';
 import { classifyReply, statedInReply, type ReplyLabel } from '../outreach/replies';
 import { insertApprovalRequest } from '../approvals/store';
+import { buildCalendar, CAMPAIGN_CHANNELS, confirmedFacts, copyProblems, type CalendarSlot, type CampaignChannel, type ConfirmedFacts } from '../campaigns/facts';
+import { attachApproval, listCampaigns, upsertAsset, upsertCampaign, type CampaignAssetContent } from '../campaigns/store';
 import type { SaveContactInput } from '../../contracts/outreach';
 import { FIT_DISCLAIMER, fitEventFromDetail, rankByFit, scoreFit, sponsorTierCosts, type FitEvent, type FitScore } from '../pipeline/scoring';
 
@@ -161,6 +163,10 @@ interface StagedState {
   replyLabels: Array<{ messageId: string; label: ReplyLabel; evidence: string | null }>;
   suppressions: Array<{ address: string; source: string }>;
   terms: Array<{ threadId: string; messageId: string; field: string; value: string }>;
+  /** The campaign planned in this task, with its calendar. */
+  campaignPlan: { opportunityId: string; name: string; channels: CampaignChannel[]; facts: ConfirmedFacts; calendar: CalendarSlot[]; skipped: string[] } | null;
+  /** Assets drafted in this task, by calendar slot. */
+  campaignAssets: Map<string, { slot: CalendarSlot; content: CampaignAssetContent; creativeUrl: string | null; scheduledFor: string; approve: boolean }>;
 }
 
 const MAX_CANDIDATES = 3;
@@ -187,7 +193,7 @@ interface TaskLimits {
   scoutPassesUsed: number;
 }
 
-const ROLE_NAMES: Record<WorkspaceAgentRole, string> = { lead: 'Lead', scout: 'Scout', web_scout: 'Web Scout', qualifier: 'Qualifier', prospector: 'Prospector', partnerships: 'Partnerships', producer: 'Producer' };
+const ROLE_NAMES: Record<WorkspaceAgentRole, string> = { lead: 'Lead', scout: 'Scout', web_scout: 'Web Scout', qualifier: 'Qualifier', prospector: 'Prospector', partnerships: 'Partnerships', producer: 'Producer', campaign: 'Campaign Launcher' };
 const MAX_QUALIFICATIONS = 5;
 const MAX_CONTACTS = 5;
 const MAX_OUTBOUND = 8;
@@ -267,6 +273,57 @@ function inboundReply(context: ClaimedAgentTask, messageId: string): { id: strin
   const record = workspaceRepository.readInboundMessage(context.workspaceId, messageId);
   if (!record) throw new Error('That is not a reply received in this workspace.');
   return record;
+}
+
+function campaignPlanFor(state: StagedState): NonNullable<StagedState['campaignPlan']> {
+  if (!state.campaignPlan) throw new Error('Plan the campaign with planCampaign first.');
+  return state.campaignPlan;
+}
+
+/** Phrases the brand analysis says to avoid. */
+function brandProblems(context: ClaimedAgentTask, copy: string): string[] {
+  const avoid = context.store.readCompanyBrand(context.workspaceId)?.analysis?.avoid ?? '';
+  const lower = copy.toLowerCase();
+  return avoid.split(/[,;\n]|\band\b/).map(item => item.trim().replace(/^(avoid|no|never)\s+/i, '').replace(/[."']/g, '')).filter(item => item.length >= 4 && item.split(' ').length <= 4)
+    .filter(item => lower.includes(item.toLowerCase())).map(item => `The brand avoids "${item}".`);
+}
+
+/** Commit the campaign and its assets; assets marked for approval get one request each. */
+function campaignEffects(context: ClaimedAgentTask, state: StagedState, stagedAt: Date): NonNullable<CompleteAgentTaskInput['effects']> {
+  const plan = state.campaignPlan;
+  if (!plan) return [];
+  return [() => {
+    const projectId = context.project?.project.id ?? null;
+    const { campaign, created } = upsertCampaign(context.workspaceId, {
+      projectId, opportunityId: plan.opportunityId, name: plan.name, eventDate: plan.facts.date!, eventLocation: plan.facts.location, draftVersion: plan.facts.draftVersion,
+      channels: plan.channels, calendar: plan.calendar, createdBy: 'campaign',
+    });
+    const events: TimelineEventInput[] = [{
+      role: 'campaign', kind: 'campaign.planned', opportunityId: plan.opportunityId,
+      message: `Campaign Launcher ${created ? 'planned' : 'updated'} "${plan.name}": ${plan.calendar.length} dated slots before and after ${plan.facts.date}. Nothing is posted without approval.`,
+      metadata: { campaignId: campaign.id, eventDate: plan.facts.date, slots: plan.calendar.map(slot => ({ key: slot.key, scheduledFor: slot.scheduledFor })), skipped: plan.skipped },
+    }];
+    let requested = 0;
+    for (const asset of state.campaignAssets.values()) {
+      const saved = upsertAsset(context.workspaceId, campaign.id, { slot: asset.slot, content: asset.content, creativeUrl: asset.creativeUrl, scheduledFor: asset.scheduledFor });
+      if (!asset.approve) continue;
+      const approval = insertApprovalRequest(context.workspaceId, {
+        kind: 'post_social', summary: `${asset.slot.label}: ${asset.content.title}`.slice(0, 500), recipient: null, channel: asset.slot.channel,
+        account: `${asset.slot.channel === 'email' ? 'Your email list' : asset.slot.channel === 'partner_kit' ? 'Partners' : `Your ${asset.slot.channel === 'x' ? 'X' : asset.slot.channel} account`} · copy-ready, you post it`,
+        payload: { campaignAssetId: saved.id, campaignId: campaign.id, channel: asset.slot.channel, purpose: asset.slot.purpose, ...asset.content, creativeUrl: asset.creativeUrl, scheduledFor: asset.scheduledFor, eventDate: plan.facts.date },
+        requestedBy: 'campaign', projectId, opportunityId: plan.opportunityId, taskId: context.task.id, scheduledFor: asset.scheduledFor,
+        expiresAt: new Date(Math.max(Date.parse(asset.scheduledFor) + 86_400_000, stagedAt.getTime() + 86_400_000)).toISOString(),
+      }, stagedAt);
+      attachApproval(context.workspaceId, saved.id, approval.id);
+      requested += 1;
+    }
+    if (state.campaignAssets.size) events.push({
+      role: 'campaign', kind: 'campaign.assets_drafted', opportunityId: plan.opportunityId,
+      message: `Campaign Launcher drafted ${state.campaignAssets.size} asset${state.campaignAssets.size === 1 ? '' : 's'}${requested ? `; ${requested} wait${requested === 1 ? 's' : ''} for your approval` : ''}. Nothing is posted or sent until you approve.`,
+      metadata: { campaignId: campaign.id, drafted: state.campaignAssets.size, approvalsRequested: requested },
+    });
+    return events;
+  }];
 }
 
 /** Commit staged outreach: drafts with approval requests, labels, suppressions and stated terms. */
@@ -956,7 +1013,68 @@ async function toolHandler(
       state.outreachDrafts.push({ contactId: target.contactId, to: target.address, subject: args.subject, steps: steps.length, sequenceId, simulated: false, sent: false, approvalRequired: true });
       return { staged: true, sent: false, to: target.address, steps: steps.map((step, index) => ({ step: index + 1, sendAfterDays: step.sendAfterDays })), approval: 'Each step needs its own approval; nothing is sent until then.' };
     }
+    case 'readCampaignContext': {
+      if (context.task.assignedRole !== 'campaign') throw new Error('Only Campaign Launcher reads campaign context.');
+      const brand = context.store.readCompanyBrand(context.workspaceId);
+      const hosted = context.opportunities.filter(item => item.action === 'host').slice(0, 6);
+      return {
+        events: hosted.map(item => ({ opportunityId: item.id, title: item.title, state: item.state, facts: confirmedFacts(context.workspaceId, item.id) })),
+        brandVoice: brand?.analysis ? { summary: brand.analysis.summary, audience: brand.analysis.audience, avoid: brand.analysis.avoid } : null,
+        campaigns: listCampaigns(context.workspaceId, { projectId: context.project?.project.id ?? null }).map(item => ({ id: item.id, opportunityId: item.opportunityId, name: item.name, eventDate: item.eventDate, assets: item.assets.map(asset => ({ slot: asset.slotKey, status: asset.status })) })),
+        note: 'Only facts.date and facts.location are confirmed. Everything under unconfirmed must not appear in copy.',
+      };
+    }
+    case 'planCampaign': {
+      if (context.task.assignedRole !== 'campaign') throw new Error('Only Campaign Launcher plans campaigns.');
+      const opportunity = checkOpportunity(context, args.opportunityId);
+      if (opportunity.action !== 'host') throw new Error('Campaigns promote an event the client hosts; this opportunity is not one.');
+      const facts = confirmedFacts(context.workspaceId, opportunity.id);
+      if (!facts) throw new Error('This event has no draft yet. Ask Producer to draft it first.');
+      if (!facts.date) throw new Error(`The event date is not confirmed${facts.unconfirmed.dates.length ? ` (${facts.unconfirmed.dates.join(', ')} is only proposed)` : ''}. The user must confirm it in the event draft before a campaign is dated.`);
+      const channels = (Array.isArray(args.channels) ? args.channels : []).filter((item): item is CampaignChannel => CAMPAIGN_CHANNELS.includes(item as CampaignChannel));
+      const { slots, skipped } = buildCalendar(facts.date, channels, now());
+      if (!slots.length) throw new Error('Every slot for these channels is already in the past.');
+      state.campaignPlan = { opportunityId: opportunity.id, name: String(args.name).trim(), channels, facts, calendar: slots, skipped };
+      return { staged: true, eventDate: facts.date, location: facts.location, calendar: slots, skipped, note: skipped.length ? 'Some slots were left out because their time has passed.' : 'Write each slot with draftAsset.' };
+    }
+    case 'draftAsset': {
+      const plan = campaignPlanFor(state);
+      const slot = plan.calendar.find(item => item.key === String(args.slot ?? ''));
+      if (!slot) throw new Error(`Unknown slot. Use one of: ${plan.calendar.map(item => item.key).join(', ')}.`);
+      const content: CampaignAssetContent = { title: String(args.title).trim(), subject: args.subject === null ? null : String(args.subject).trim(), body: String(args.body).trim(), cta: String(args.cta).trim() };
+      const copy = [content.title, content.subject ?? '', content.body, content.cta].join('\n');
+      const problems = [...copyProblems(copy, plan.facts), ...brandProblems(context, copy)];
+      if (problems.length) throw new Error(`This copy states something that is not confirmed: ${problems.join(' ')} Rewrite it with confirmed facts only.`);
+      const existing = state.campaignAssets.get(slot.key);
+      state.campaignAssets.set(slot.key, { slot, content, creativeUrl: existing?.creativeUrl ?? null, scheduledFor: existing?.scheduledFor ?? slot.scheduledFor, approve: existing?.approve ?? false });
+      return { staged: true, slot: slot.key, scheduledFor: existing?.scheduledFor ?? slot.scheduledFor };
+    }
+    case 'generateCreative': {
+      const plan = campaignPlanFor(state);
+      const asset = state.campaignAssets.get(String(args.slot ?? ''));
+      if (!asset) throw new Error('Draft this slot with draftAsset first.');
+      if (!plan.facts.coverImageUrl) throw new Error('The event has no cover yet. Ask Producer to generate the event cover, then attach it.');
+      asset.creativeUrl = plan.facts.coverImageUrl;
+      return { attached: true, slot: asset.slot.key, creativeUrl: asset.creativeUrl };
+    }
+    case 'scheduleAsset': {
+      const plan = campaignPlanFor(state);
+      const asset = state.campaignAssets.get(String(args.slot ?? ''));
+      if (!asset) throw new Error('Draft this slot with draftAsset first.');
+      const at = Date.parse(String(args.scheduledFor ?? ''));
+      if (Number.isNaN(at)) throw new Error('scheduledFor must be an ISO date and time.');
+      const latest = Date.parse(`${plan.facts.date}T00:00:00Z`) + 3 * 86_400_000;
+      if (at <= now().getTime() || at > latest) throw new Error(`Schedule it in the future and no later than two days after the event (${plan.facts.date}).`);
+      asset.scheduledFor = new Date(at).toISOString();
+      return { staged: true, slot: asset.slot.key, scheduledFor: asset.scheduledFor };
+    }
     case 'requestApproval': {
+      if (context.task.assignedRole === 'campaign') {
+        const asset = state.campaignAssets.get(String(args.slot ?? ''));
+        if (!asset) throw new Error('Draft this slot with draftAsset first.');
+        asset.approve = true;
+        return { staged: true, slot: asset.slot.key, posted: false, note: 'A person approves the exact copy; nothing is posted or sent by asking.' };
+      }
       const messageId = String(args.messageId ?? '');
       const message = outboundDraft(context, messageId);
       if (state.approvalRequests.some(item => item.messageId === messageId)) return { staged: false, reason: 'Already requested in this task.' };
@@ -1155,6 +1273,13 @@ function ensureRoleFollowup(context: ClaimedAgentTask, state: StagedState): void
       objective: 'Review the events Web Scout found on the live web, check which claims are supported or conflicting, and decide what to verify or pursue.',
     });
   }
+  if (context.task.assignedRole === 'campaign' && state.campaignPlan) {
+    if (state.nextTasks.length >= limits.maxFollowUps) state.nextTasks.pop();
+    state.nextTasks.push({
+      assignedRole: 'lead', opportunityId: state.campaignPlan.opportunityId, opportunityCreateIndex: null, inputRefs: [`brief:${context.briefVersion}`],
+      objective: 'Review the campaign calendar and drafted assets, check that they match the confirmed event details, and tell the user what waits for approval.',
+    });
+  }
   if (context.task.assignedRole === 'prospector' && state.contacts.length > 0) {
     if (state.nextTasks.length >= limits.maxFollowUps) state.nextTasks.pop();
     state.nextTasks.push({
@@ -1270,7 +1395,7 @@ export async function executeClaimedTask(claim: ClaimedTask, dependencies: Agent
   const state: StagedState = {
     candidates: new Map(), catalogSearchResult: null, evidence: new Map(), fetchedSources: new Map(), sourceFetchAttempts: 0, claims: [], opportunityCreates: [],
     opportunityUpdate: null, draftRevision: null, nextTasks: [], outreachDrafts: [], replySummaries: [], toolEvents: [],
-    stageAdvance: null, userQuestion: null, webPages: new Map(), extractions: new Map(), discoveries: [], fitScores: new Map(), qualifications: [], contactCandidates: new Map(), contacts: [], outbound: [], approvalRequests: [], replyLabels: [], suppressions: [], terms: [],
+    stageAdvance: null, userQuestion: null, webPages: new Map(), extractions: new Map(), discoveries: [], fitScores: new Map(), qualifications: [], contactCandidates: new Map(), contacts: [], outbound: [], approvalRequests: [], replyLabels: [], suppressions: [], terms: [], campaignPlan: null, campaignAssets: new Map(),
   };
   try {
     const result = await runModel(context, state, client, fetcher, now);
@@ -1322,7 +1447,7 @@ export async function executeClaimedTask(claim: ClaimedTask, dependencies: Agent
       })),
       runStatus: runStatus(context, result, state.nextTasks, state.userQuestion),
       waitForUser: state.userQuestion ? { question: state.userQuestion } : undefined,
-      effects: [...(discoveryEffects(context, state) ?? []), ...contactEffects(context, state), ...outreachEffects(context, state, now())],
+      effects: [...(discoveryEffects(context, state) ?? []), ...contactEffects(context, state), ...outreachEffects(context, state, now()), ...campaignEffects(context, state, now())],
       stageAdvance: state.stageAdvance && context.project
         ? { ...state.stageAdvance, projectId: context.project.project.id, criteria: PLAYBOOK_EXIT_CRITERIA } : undefined,
     };

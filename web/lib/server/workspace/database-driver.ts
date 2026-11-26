@@ -13,6 +13,7 @@ import { outreachWorkspaceMigration } from './migrations/009_outreach';
 import { approvalsWorkspaceMigration } from './migrations/010_approvals';
 import { replyTermsWorkspaceMigration } from './migrations/011_reply_terms';
 import { mailboxesWorkspaceMigration } from './migrations/012_mailboxes';
+import { campaignsWorkspaceMigration } from './migrations/013_campaigns';
 
 let cachedDatabase: { path: string; db: DatabaseSync } | undefined;
 
@@ -64,6 +65,7 @@ export function database(): DatabaseSync {
   database.exec(approvalsWorkspaceMigration);
   database.exec(replyTermsWorkspaceMigration);
   database.exec(mailboxesWorkspaceMigration);
+  database.exec(campaignsWorkspaceMigration);
   cachedDatabase = { path, db: database };
   return database;
 }

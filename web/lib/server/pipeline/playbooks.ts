@@ -174,12 +174,23 @@ function withProspector(playbook: Playbook, id: string): Playbook {
 export const SPONSOR_PLAYBOOK_V4 = withProspector(SPONSOR_PLAYBOOK_V3, 'sponsor-v4');
 export const HOST_PLAYBOOK_V4 = withProspector(HOST_PLAYBOOK_V3, 'host-v4');
 
+/** Version 5 adds Campaign Launcher (a dated, approval-gated campaign) to Promote. */
+function withCampaign(playbook: Playbook, id: string): Playbook {
+  return {
+    ...playbook, id, version: 5,
+    stages: playbook.stages.map(item => item.id === 'promote' ? { ...item, allowedRoles: [...item.allowedRoles, 'campaign'] } : item),
+  };
+}
+
+export const SPONSOR_PLAYBOOK_V5 = withCampaign(SPONSOR_PLAYBOOK_V4, 'sponsor-v5');
+export const HOST_PLAYBOOK_V5 = withCampaign(HOST_PLAYBOOK_V4, 'host-v5');
+
 /** The playbook each new project starts with. */
-export const PLAYBOOKS: Readonly<Record<PlaybookKind, Playbook>> = { sponsor: SPONSOR_PLAYBOOK_V4, host: HOST_PLAYBOOK_V4 };
+export const PLAYBOOKS: Readonly<Record<PlaybookKind, Playbook>> = { sponsor: SPONSOR_PLAYBOOK_V5, host: HOST_PLAYBOOK_V5 };
 
 /** Store every published playbook version. Safe to call on every start: identical playbooks are a no-op. */
 export function ensurePlaybooks(): Playbook[] {
-  return [SPONSOR_PLAYBOOK, HOST_PLAYBOOK, SPONSOR_PLAYBOOK_V2, HOST_PLAYBOOK_V2, SPONSOR_PLAYBOOK_V3, HOST_PLAYBOOK_V3, SPONSOR_PLAYBOOK_V4, HOST_PLAYBOOK_V4].map(savePlaybook);
+  return [SPONSOR_PLAYBOOK, HOST_PLAYBOOK, SPONSOR_PLAYBOOK_V2, HOST_PLAYBOOK_V2, SPONSOR_PLAYBOOK_V3, HOST_PLAYBOOK_V3, SPONSOR_PLAYBOOK_V4, HOST_PLAYBOOK_V4, SPONSOR_PLAYBOOK_V5, HOST_PLAYBOOK_V5].map(savePlaybook);
 }
 
 /** Exit-criteria progress for the project's current stage, for the UI and the Lead. */
