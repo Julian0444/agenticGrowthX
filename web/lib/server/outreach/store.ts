@@ -159,20 +159,38 @@ export function listContacts(workspaceId: string, filter: { projectId?: string; 
 // Threads and messages
 // ---------------------------------------------------------------------------
 
+/** The mailbox outreach is sent from, as shown on approvals. An address, not a credential. */
+export function sendingAccount(env: Record<string, string | undefined> = process.env): string {
+  return env.EMAIL_FROM?.trim() || 'outreach@demo.growthx.invalid';
+}
+
+/**
+ * The open thread to this contact channel in this project, or a new one (call
+ * inside a transaction). Reusing it keeps a sequence in one conversation.
+ */
+export function insertThread(workspaceId: string, input: { contactId: string; channelId: string; subject: string; projectId?: string | null; opportunityId?: string | null }): OutreachThread {
+  const existing = db().prepare(`SELECT * FROM outreach_threads WHERE workspace_id = ? AND contact_id = ? AND channel_id = ? AND status IN ('open', 'replied') AND (project_id IS ? OR project_id = ?)
+    ORDER BY created_at DESC, rowid DESC LIMIT 1`).get(workspaceId, input.contactId, input.channelId, input.projectId ?? null, input.projectId ?? null) as Row | undefined;
+  if (existing) return mapThread(existing);
+  return createThreadRecord(workspaceId, input);
+}
+
 export function openThread(workspaceId: string, input: { contactId: string; channelId: string; subject: string; projectId?: string | null; opportunityId?: string | null }): OutreachThread {
   requireWorkspace(workspaceId);
-  return withTransaction(() => {
-    belongs('contacts', workspaceId, input.contactId, 'Contact');
-    const channel = db().prepare('SELECT * FROM contact_channels WHERE id = ? AND workspace_id = ? AND contact_id = ?').get(input.channelId, workspaceId, input.contactId) as Row | undefined;
-    if (!channel) throw new WorkspaceNotFound('That channel does not belong to this contact in this workspace.');
-    belongs('projects', workspaceId, input.projectId ?? null, 'Project');
-    belongs('opportunities', workspaceId, input.opportunityId ?? null, 'Opportunity');
-    const threadId = id('thread'); const timestamp = now();
-    const suppressed = isSuppressed(workspaceId, channel.channel as ContactChannelKind, String(channel.address));
-    db().prepare(`INSERT INTO outreach_threads(id, workspace_id, project_id, opportunity_id, contact_id, channel_id, subject, status, created_at, updated_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-      .run(threadId, workspaceId, input.projectId ?? null, input.opportunityId ?? null, input.contactId, input.channelId, required(input.subject, 'subject', 300), suppressed ? 'suppressed' : 'open', timestamp, timestamp);
-    return mapThread(db().prepare('SELECT * FROM outreach_threads WHERE id = ?').get(threadId) as Row);
-  });
+  return withTransaction(() => createThreadRecord(workspaceId, input));
+}
+
+function createThreadRecord(workspaceId: string, input: { contactId: string; channelId: string; subject: string; projectId?: string | null; opportunityId?: string | null }): OutreachThread {
+  belongs('contacts', workspaceId, input.contactId, 'Contact');
+  const channel = db().prepare('SELECT * FROM contact_channels WHERE id = ? AND workspace_id = ? AND contact_id = ?').get(input.channelId, workspaceId, input.contactId) as Row | undefined;
+  if (!channel) throw new WorkspaceNotFound('That channel does not belong to this contact in this workspace.');
+  belongs('projects', workspaceId, input.projectId ?? null, 'Project');
+  belongs('opportunities', workspaceId, input.opportunityId ?? null, 'Opportunity');
+  const threadId = id('thread'); const timestamp = now();
+  const suppressed = isSuppressed(workspaceId, channel.channel as ContactChannelKind, String(channel.address));
+  db().prepare(`INSERT INTO outreach_threads(id, workspace_id, project_id, opportunity_id, contact_id, channel_id, subject, status, created_at, updated_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+    .run(threadId, workspaceId, input.projectId ?? null, input.opportunityId ?? null, input.contactId, input.channelId, required(input.subject, 'subject', 300), suppressed ? 'suppressed' : 'open', timestamp, timestamp);
+  return mapThread(db().prepare('SELECT * FROM outreach_threads WHERE id = ?').get(threadId) as Row);
 }
 
 export function readThread(workspaceId: string, threadId: string): { thread: OutreachThread; contact: Contact; messages: OutreachMessage[] } {

@@ -447,6 +447,20 @@ export function readWorkspaceSnapshot(workspaceId: string): WorkspaceSnapshot {
   };
 }
 
+/** An outbound draft with no open approval request, for requesting one. */
+export function readOutboundForApproval(workspaceId: string, messageId: string): { to: string; subject: string; body: string; scheduledFor: string | null; opportunityId: string | null } | null {
+  const record = row<Record<string, unknown>>(db().prepare(`SELECT m.*, t.opportunity_id AS thread_opportunity FROM messages m JOIN outreach_threads t ON t.id = m.thread_id AND t.workspace_id = m.workspace_id
+    WHERE m.id = ? AND m.workspace_id = ? AND m.direction = 'outbound' AND m.status = 'draft'
+    AND NOT EXISTS (SELECT 1 FROM approval_requests a WHERE a.workspace_id = m.workspace_id AND a.status IN ('pending', 'approved', 'executed') AND json_extract(a.payload_json, '$.messageId') = m.id)`).get(messageId, workspaceId));
+  return record ? { to: String(record.to_address), subject: String(record.subject), body: String(record.body), scheduledFor: record.scheduled_for == null ? null : String(record.scheduled_for), opportunityId: record.thread_opportunity == null ? null : String(record.thread_opportunity) } : null;
+}
+
+/** A reply received in this workspace. */
+export function readInboundMessage(workspaceId: string, messageId: string): { id: string; threadId: string; subject: string; body: string; fromAddress: string | null } | null {
+  const record = row<Record<string, unknown>>(db().prepare(`SELECT * FROM messages WHERE id = ? AND workspace_id = ? AND direction = 'inbound'`).get(messageId, workspaceId));
+  return record ? { id: String(record.id), threadId: String(record.thread_id), subject: String(record.subject), body: String(record.body), fromAddress: record.from_address == null ? null : String(record.from_address) } : null;
+}
+
 const MAX_DISCOVERED_IN_SNAPSHOT = 100;
 
 /** Discovered events with their sources and claim agreement, soonest first. Rejected ones are left out. */

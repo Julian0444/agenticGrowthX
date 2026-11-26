@@ -81,6 +81,9 @@ export function insertApprovalRequest(workspaceId: string, input: RequestApprova
   for (const [table, value] of [['projects', input.projectId], ['opportunities', input.opportunityId]] as const) {
     if (value && !db().prepare(`SELECT 1 FROM ${table} WHERE id = ? AND workspace_id = ?`).get(value, workspaceId)) throw new WorkspaceNotFound(`The ${table === 'projects' ? 'project' : 'opportunity'} was not found in this workspace.`);
   }
+  if (input.kind === 'send_email' && input.recipient && db().prepare('SELECT 1 FROM suppression_list WHERE workspace_id = ? AND address = ?').get(workspaceId, input.recipient.trim().toLowerCase())) {
+    throw new ApprovalStateError(`${input.recipient} is on the suppression list; no email to it can be requested.`);
+  }
   const timestamp = now.toISOString();
   const expiresAt = input.expiresAt ? isoTime(input.expiresAt, 'expiresAt') : new Date(now.getTime() + DEFAULT_TTL_MS).toISOString();
   if (expiresAt <= timestamp) throw new TypeError('An approval must expire in the future.');
