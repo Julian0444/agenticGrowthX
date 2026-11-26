@@ -104,6 +104,8 @@ export interface ProjectSummary {
   stageIndex: number;
   /** Exit criteria of the current stage; empty for the final stage. */
   criteria: ExitCriterionResult[];
+  /** A post-event report exists for this project. */
+  hasReport?: boolean;
 }
 
 export interface ProjectDetail extends ProjectSummary {

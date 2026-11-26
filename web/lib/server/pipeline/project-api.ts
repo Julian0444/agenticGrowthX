@@ -1,4 +1,5 @@
 import type { CreateProjectRequest, PlaybookKind, Project, ProjectDetail, ProjectSummary } from '../../contracts/project';
+import { latestReport, listPreferences, reportMetrics } from '../analytics/reports';
 import { createProject, listProjects, listStageTransitions, readProjectState } from '../workspace/repository';
 import { PLAYBOOKS, ensurePlaybooks, projectStageProgress } from './playbooks';
 
@@ -14,7 +15,14 @@ function summarize(workspaceId: string, project: Project): ProjectSummary {
     stages: state.playbook.stages.map(stage => ({ id: stage.id, name: stage.name })),
     stageIndex: state.playbook.stages.findIndex(stage => stage.id === project.stage),
     criteria: progress.criteria,
+    hasReport: latestReport(workspaceId, project.id) !== null,
   };
+}
+
+/** The latest report with the numbers it was written from, and what the workspace has learned. */
+export function readProjectReport(workspaceId: string, projectId: string) {
+  readProjectState(workspaceId, projectId);
+  return { report: latestReport(workspaceId, projectId), current: reportMetrics(workspaceId, projectId), preferences: listPreferences(workspaceId) };
 }
 
 export function listProjectSummaries(workspaceId: string): ProjectSummary[] {

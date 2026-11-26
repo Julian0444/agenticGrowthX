@@ -32,6 +32,8 @@ import { insertApprovalRequest } from '../approvals/store';
 import { buildCalendar, CAMPAIGN_CHANNELS, confirmedFacts, copyProblems, type CalendarSlot, type CampaignChannel, type ConfirmedFacts } from '../campaigns/facts';
 import { buildLumaPayload, type LumaEventPayload } from '../campaigns/luma-payload';
 import { tagLinksInText, utmFor } from '../analytics/adapters/utm';
+import { citedPreferences, insertPreference, insertReport, listPreferences, reportMetrics, retirePreference } from '../analytics/reports';
+import { listMetrics } from '../analytics/metrics';
 import { attachApproval, listCampaigns, upsertAsset, upsertCampaign, type CampaignAssetContent } from '../campaigns/store';
 import type { SaveContactInput } from '../../contracts/outreach';
 import { FIT_DISCLAIMER, fitEventFromDetail, rankByFit, scoreFit, sponsorTierCosts, type FitEvent, type FitScore } from '../pipeline/scoring';
@@ -171,6 +173,8 @@ interface StagedState {
   campaignAssets: Map<string, { slot: CalendarSlot; content: CampaignAssetContent; creativeUrl: string | null; scheduledFor: string; approve: boolean }>;
   /** Luma pages to request approval for. */
   lumaEvents: Array<{ opportunityId: string; title: string; draftVersion: number; luma: LumaEventPayload }>;
+  report: { summary: string; highlights: string[]; lessons: string[] } | null;
+  preferenceChanges: { add: Array<{ statement: string; evidence: string }>; retire: string[] };
 }
 
 const MAX_CANDIDATES = 3;
@@ -197,7 +201,7 @@ interface TaskLimits {
   scoutPassesUsed: number;
 }
 
-const ROLE_NAMES: Record<WorkspaceAgentRole, string> = { lead: 'Lead', scout: 'Scout', web_scout: 'Web Scout', qualifier: 'Qualifier', prospector: 'Prospector', partnerships: 'Partnerships', producer: 'Producer', campaign: 'Campaign Launcher' };
+const ROLE_NAMES: Record<WorkspaceAgentRole, string> = { lead: 'Lead', scout: 'Scout', web_scout: 'Web Scout', qualifier: 'Qualifier', prospector: 'Prospector', partnerships: 'Partnerships', producer: 'Producer', campaign: 'Campaign Launcher', analyst: 'Analyst' };
 const MAX_QUALIFICATIONS = 5;
 const MAX_CONTACTS = 5;
 const MAX_OUTBOUND = 8;
@@ -331,6 +335,59 @@ function campaignEffects(context: ClaimedAgentTask, state: StagedState, stagedAt
     });
     return events;
   }];
+}
+
+const RATIO_CLAIM = /(?:(US\$|\$|€|£|USD|EUR|GBP)\s?)?(\d[\d,]*(?:\.\d+)?)\s*(?:per|\/|a)\s*(registration|registrant|sign-?up|attendee|meeting)s?\b/gi;
+
+/** Report text may only state the ratios code computed, and never ROI. */
+function reportProblems(text: string, metrics: ReturnType<typeof reportMetrics>): string[] {
+  const problems: string[] = [];
+  if (/\bROI\b|return on investment|will generate|guaranteed?/i.test(text)) problems.push('Results are not ROI or a forecast.');
+  for (const match of text.matchAll(RATIO_CLAIM)) {
+    const meeting = /meeting/i.test(match[3]);
+    const computed = meeting ? metrics.costPerMeeting : metrics.costPerRegistration;
+    const stated = Number(match[2].replace(/,/g, ''));
+    if (!computed) problems.push(`"${match[0]}" states a cost per ${meeting ? 'meeting' : 'registration'} that is unknown.`);
+    else if (Math.abs(stated - computed.value) > Math.max(1, computed.value * 0.01)) problems.push(`"${match[0]}" does not match the computed ${computed.value} ${computed.currency}.`);
+  }
+  return problems;
+}
+
+/** Save the report and preference changes, and log which learned preferences a decision cited. */
+function learningEffects(context: ClaimedAgentTask, state: StagedState): NonNullable<CompleteAgentTaskInput['effects']> {
+  const effects: NonNullable<CompleteAgentTaskInput['effects']> = [];
+  const projectId = context.project?.project.id ?? null;
+  if (state.report && projectId) {
+    const report = state.report;
+    effects.push(() => {
+      const saved = insertReport(context.workspaceId, { projectId, ...report, createdBy: 'analyst' });
+      return [{ role: 'analyst' as const, kind: 'report.written', opportunityId: null, message: 'Analyst wrote the post-event report. Ratios appear only where both numbers are known.', metadata: { reportId: saved.id } }];
+    });
+  }
+  if (state.preferenceChanges.add.length || state.preferenceChanges.retire.length) {
+    const changes = state.preferenceChanges;
+    effects.push(() => {
+      const added = changes.add.map(item => insertPreference(context.workspaceId, { ...item, sourceProjectId: projectId }));
+      const retired = changes.retire.filter(item => retirePreference(context.workspaceId, item));
+      return [{ role: 'analyst' as const, kind: 'preferences.updated', opportunityId: null, message: `Analyst recorded ${added.length} preference${added.length === 1 ? '' : 's'} for the next project${retired.length ? ` and retired ${retired.length}` : ''}.`, metadata: { added: added.map(item => ({ id: item.id, statement: item.statement })), retired } }];
+    });
+  }
+  return effects;
+}
+
+/** Preferences quoted in this task's decisions, so their influence is visible and auditable. */
+function preferenceCitations(context: ClaimedAgentTask, state: StagedState, result: FinalResult): void {
+  if (context.task.assignedRole !== 'lead') return;
+  const preferences = listPreferences(context.workspaceId);
+  if (!preferences.length) return;
+  const text = [state.opportunityUpdate?.rationale ?? '', ...state.opportunityCreates.map(item => item.rationale), ...state.nextTasks.map(item => item.objective), result.summary, ...result.findings].join('\n');
+  const cited = citedPreferences(text, preferences);
+  if (!cited.length) return;
+  state.toolEvents.push({
+    role: 'lead', kind: 'preferences.applied', opportunityId: state.opportunityUpdate?.id ?? null,
+    message: `The Lead applied ${cited.length} learned preference${cited.length === 1 ? '' : 's'}: ${preferences.filter(item => cited.includes(item.id)).map(item => item.statement).join('; ')}.`,
+    metadata: { preferenceIds: cited },
+  });
 }
 
 /** One publish_event approval per prepared Luma page. */
@@ -1043,6 +1100,37 @@ async function toolHandler(
       state.lumaEvents = [...state.lumaEvents.filter(item => item.opportunityId !== opportunity.id), { opportunityId: opportunity.id, title: facts.title, draftVersion: facts.draftVersion, luma: built.payload }];
       return { staged: true, published: false, page: built.payload, note: 'A person approves the exact page before it is published.' };
     }
+    case 'readMetrics': {
+      if (context.task.assignedRole !== 'analyst') throw new Error('Only Analyst reads metrics.');
+      if (!context.project) throw new Error('Metrics are read for a project.');
+      const metrics = reportMetrics(context.workspaceId, context.project.project.id);
+      const sources = listMetrics(context.workspaceId, { projectId: context.project.project.id }).reduce<Record<string, number>>((acc, item) => { acc[`${item.metric}:${item.source}`] = (acc[`${item.metric}:${item.source}`] ?? 0) + item.value; return acc; }, {});
+      return { ...metrics, bySource: sources, note: 'Counts come from the named sources. A null ratio means one of its numbers is unknown; leave it unknown.' };
+    }
+    case 'readCrm': {
+      if (context.task.assignedRole !== 'analyst') throw new Error('Only Analyst reads the CRM.');
+      const meetings = listMetrics(context.workspaceId, { metric: 'meeting' }).filter(item => item.source === 'hubspot');
+      return { meetings: meetings.slice(-50).map(item => ({ id: item.sourceRef, occurredAt: item.occurredAt, outcome: item.metadata?.outcome ?? null, projectId: item.projectId })), connected: meetings.length > 0, note: meetings.length ? 'Meetings without a projectId are workspace-wide.' : 'No CRM meetings are recorded; a CRM may not be connected.' };
+    }
+    case 'writeReport': {
+      if (context.task.assignedRole !== 'analyst' || !context.project) throw new Error('Only Analyst writes a project report.');
+      const report = { summary: String(args.summary).trim(), highlights: (args.highlights as string[]).map(String), lessons: (args.lessons as string[]).map(String) };
+      const problems = reportProblems([report.summary, ...report.highlights, ...report.lessons].join('\n'), reportMetrics(context.workspaceId, context.project.project.id));
+      if (problems.length) throw new Error(`${problems.join(' ')} Rewrite the report with the computed numbers only.`);
+      state.report = report;
+      return { staged: true, note: 'The computed metrics are saved with the report.' };
+    }
+    case 'updatePreferences': {
+      if (context.task.assignedRole !== 'analyst') throw new Error('Only Analyst updates learned preferences.');
+      const known = new Set(listPreferences(context.workspaceId).map(item => item.id));
+      const retire = (args.retire as string[]).map(String);
+      const unknown = retire.filter(item => !known.has(item));
+      if (unknown.length) throw new Error(`These are not active preferences: ${unknown.join(', ')}.`);
+      const add = (args.add as Array<{ statement: string; evidence: string }>).map(item => ({ statement: String(item.statement).trim(), evidence: String(item.evidence).trim() }));
+      if (add.some(item => /\bROI\b|guarantee/i.test(item.statement))) throw new Error('A preference is a choice for next time, not an ROI claim.');
+      state.preferenceChanges = { add: [...state.preferenceChanges.add, ...add].slice(0, 5), retire: [...new Set([...state.preferenceChanges.retire, ...retire])] };
+      return { staged: true, adding: add.length, retiring: retire.length };
+    }
     case 'readCampaignContext': {
       if (context.task.assignedRole !== 'campaign') throw new Error('Only Campaign Launcher reads campaign context.');
       const brand = context.store.readCompanyBrand(context.workspaceId);
@@ -1213,6 +1301,7 @@ async function runModel(
       currentBriefVersion: context.briefVersion,
       brief: briefView(context.brief),
       project: projectView(context),
+      learnedPreferences: listPreferences(context.workspaceId).map(item => ({ id: item.id, statement: item.statement, evidence: item.evidence })),
       brand: context.store.readCompanyBrand(context.workspaceId),
       assignedOpportunity: context.opportunity,
       opportunities: context.opportunities.slice(0, 12),
@@ -1425,7 +1514,7 @@ export async function executeClaimedTask(claim: ClaimedTask, dependencies: Agent
   const state: StagedState = {
     candidates: new Map(), catalogSearchResult: null, evidence: new Map(), fetchedSources: new Map(), sourceFetchAttempts: 0, claims: [], opportunityCreates: [],
     opportunityUpdate: null, draftRevision: null, nextTasks: [], outreachDrafts: [], replySummaries: [], toolEvents: [],
-    stageAdvance: null, userQuestion: null, webPages: new Map(), extractions: new Map(), discoveries: [], fitScores: new Map(), qualifications: [], contactCandidates: new Map(), contacts: [], outbound: [], approvalRequests: [], replyLabels: [], suppressions: [], terms: [], campaignPlan: null, campaignAssets: new Map(), lumaEvents: [],
+    stageAdvance: null, userQuestion: null, webPages: new Map(), extractions: new Map(), discoveries: [], fitScores: new Map(), qualifications: [], contactCandidates: new Map(), contacts: [], outbound: [], approvalRequests: [], replyLabels: [], suppressions: [], terms: [], campaignPlan: null, campaignAssets: new Map(), lumaEvents: [], report: null, preferenceChanges: { add: [], retire: [] },
   };
   try {
     const result = await runModel(context, state, client, fetcher, now);
@@ -1443,6 +1532,7 @@ export async function executeClaimedTask(claim: ClaimedTask, dependencies: Agent
       ...state.opportunityCreates.flatMap(item => item.evidenceIds),
       ...state.fetchedSources.keys(),
     ])].slice(0, 40);
+    preferenceCitations(context, state, result);
     const completion: CompleteAgentTaskInput = {
       workspaceId: context.workspaceId,
       taskId: taskId(context.task),
@@ -1477,7 +1567,7 @@ export async function executeClaimedTask(claim: ClaimedTask, dependencies: Agent
       })),
       runStatus: runStatus(context, result, state.nextTasks, state.userQuestion),
       waitForUser: state.userQuestion ? { question: state.userQuestion } : undefined,
-      effects: [...(discoveryEffects(context, state) ?? []), ...contactEffects(context, state), ...outreachEffects(context, state, now()), ...campaignEffects(context, state, now()), ...lumaEffects(context, state, now())],
+      effects: [...(discoveryEffects(context, state) ?? []), ...contactEffects(context, state), ...outreachEffects(context, state, now()), ...campaignEffects(context, state, now()), ...lumaEffects(context, state, now()), ...learningEffects(context, state)],
       stageAdvance: state.stageAdvance && context.project
         ? { ...state.stageAdvance, projectId: context.project.project.id, criteria: PLAYBOOK_EXIT_CRITERIA } : undefined,
     };

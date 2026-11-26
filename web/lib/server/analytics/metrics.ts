@@ -1,6 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import { database as db, transaction as withTransaction } from '@growthx/storage';
+import type { MetricTotals } from '../../contracts/report';
 import type { MetricInput, MetricName, MetricSource } from './adapters/sources';
+
+export type { MetricTotals };
 
 // The metrics store. Each row names its source and the source's own ID, so a
 // redelivered or re-ingested event is recorded once.
@@ -45,13 +48,6 @@ export function recordMetrics(workspaceId: string, scope: MetricScope, metrics: 
 export function listMetrics(workspaceId: string, filter: MetricScope & { metric?: MetricName } = {}): MetricRecord[] {
   return (db().prepare(`SELECT * FROM metrics WHERE workspace_id = ? AND (? IS NULL OR project_id = ?) AND (? IS NULL OR opportunity_id = ?) AND (? IS NULL OR metric = ?) ORDER BY occurred_at, rowid`)
     .all(workspaceId, filter.projectId ?? null, filter.projectId ?? null, filter.opportunityId ?? null, filter.opportunityId ?? null, filter.metric ?? null, filter.metric ?? null) as Row[]).map(mapMetric);
-}
-
-export interface MetricTotals {
-  counts: Record<Exclude<MetricName, 'cost'>, number>;
-  /** Known spend by currency. Absent currencies mean no recorded cost, not zero. */
-  costs: Record<string, number>;
-  sources: MetricSource[];
 }
 
 export function metricTotals(workspaceId: string, scope: MetricScope = {}): MetricTotals {

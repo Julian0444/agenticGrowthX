@@ -5,8 +5,9 @@ import { readUtm } from './utm';
 // names and common alternatives, and ignores anything it cannot read rather
 // than guessing. No personal data (guest names or emails) is kept.
 
-export type MetricName = 'registration' | 'attendance' | 'open' | 'click' | 'reply' | 'meeting' | 'cost';
-export type MetricSource = 'luma' | 'email' | 'hubspot' | 'approval' | 'manual';
+import type { MetricName, MetricSource } from '../../../contracts/report';
+
+export type { MetricName, MetricSource };
 
 export interface MetricInput {
   metric: MetricName;

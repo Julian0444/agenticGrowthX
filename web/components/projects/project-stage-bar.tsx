@@ -17,14 +17,14 @@ export function StageTrack({ summary, compact = false }: { summary: ProjectSumma
 }
 
 /** The focused project's stage and what it needs before the team can move on. */
-export function ProjectStageBar({ summary, onOpen }: { summary: ProjectSummary; onOpen: () => void }) {
+export function ProjectStageBar({ summary, onOpen, onReport }: { summary: ProjectSummary; onOpen: () => void; onReport?: () => void }) {
   const stage = summary.stages[summary.stageIndex];
   const metCount = summary.criteria.filter(item => item.met).length;
   const final = summary.stageIndex === summary.stages.length - 1;
   return <section className="tg-stage-bar" aria-label="Project stage" data-project-id={summary.project.id}>
     <div className="tg-stage-head">
       <span className={`tg-kind tg-kind-${summary.kind}`}><i />{projectKindLabel(summary.kind)}{summary.project.status !== 'active' && ` · ${summary.project.status}`}</span>
-      <button className="tg-text-button" onClick={onOpen}>All projects</button>
+      <span className="tg-stage-links">{summary.hasReport && onReport && <button className="tg-text-button" onClick={onReport}>View report</button>}<button className="tg-text-button" onClick={onOpen}>All projects</button></span>
     </div>
     <p className="tg-stage-goal">{summary.project.goal}</p>
     <StageTrack summary={summary} />

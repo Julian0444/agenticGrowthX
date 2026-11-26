@@ -177,7 +177,7 @@ test('playbooks are immutable per ID', (t) => {
   const changed = { ...playbook, stages: playbook.stages.slice(0, 2) };
   assert.throws(() => savePlaybook(changed), WorkspaceVersionConflict);
   assert.throws(() => savePlaybook({ ...playbook, id: 'bad id' }), TypeError);
-  assert.throws(() => savePlaybook({ ...playbook, id: 'roles-v1', stages: [{ ...playbook.stages[0], allowedRoles: ['analyst' as never] }] }), /unknown role/);
+  assert.throws(() => savePlaybook({ ...playbook, id: 'roles-v1', stages: [{ ...playbook.stages[0], allowedRoles: ['janitor' as never] }] }), /unknown role/);
 });
 
 test('a database created before projects is upgraded in place, keeping old runs unlinked', (t) => {

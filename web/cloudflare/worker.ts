@@ -4,7 +4,7 @@ import * as repository from '../lib/server/workspace/repository';
 import { brainbaseClientForClaim, generateCoverAndPreview, runNextTask, type CoverGenerator } from '../lib/server/pipeline/task-host';
 import { runDueSchedules } from '../lib/server/discovery/scheduler';
 import { ApprovalStateError, decideFromRequest, listApprovalsForRequest, reviseFromRequest } from '../lib/server/executor/api';
-import { createProjectFromRequest, listProjectSummaries, readProjectDetail } from '../lib/server/pipeline/project-api';
+import { createProjectFromRequest, listProjectSummaries, readProjectDetail, readProjectReport } from '../lib/server/pipeline/project-api';
 import { extractCompanyBrand, groundEventDesign, refreshCompanyBrand } from '../lib/server/taste/client';
 import { TASTE_OPPORTUNITIES } from '../lib/demo/taste-labs';
 import type { ResearchBrief } from '../lib/contracts/event-gtm';
@@ -129,6 +129,8 @@ export class EventWorkspace extends DurableObject<Env> {
           return Response.json({ mapping, workspace: { ...repository.readWorkspaceSnapshot(id), modelConfigured: Boolean(this.env.BRAINBASE_API_KEY) } });
         }
         if (path === '/api/projects' && method === 'GET') return Response.json({ projects: listProjectSummaries(id) });
+        const reportPath = path.match(/^\/api\/projects\/([A-Za-z0-9_-]{1,80})\/report$/);
+        if (reportPath && method === 'GET') return Response.json(readProjectReport(id, reportPath[1]));
         if (path === '/api/discovered-events' && method === 'GET') return Response.json({ events: repository.discoveredEventViews(id) });
         if (path === '/api/approvals' && method === 'GET') return Response.json({ approvals: listApprovalsForRequest(id, new URL(request.url).searchParams.get('status')) });
         const decision = path.match(/^\/api\/approvals\/([A-Za-z0-9_-]{1,80})\/decision$/);
