@@ -126,6 +126,10 @@ export interface CompleteAgentTaskInput {
   draftRevision?: DraftRevisionInput;
   nextTasks?: Array<Omit<CreateTaskInput, 'runId'> & { opportunityCreateIndex?: number }>;
   runStatus?: AgentRun['status'];
+  /** The agent asked the user something: the task waits for input instead of succeeding. */
+  waitForUser?: { question: string };
+  /** A stage move the Lead staged; re-checked and applied in this transaction. */
+  stageAdvance?: { projectId: string; toStage: string; expectedStage: string; criteria: ExitCriteriaRegistry };
 }
 
 export class WorkspaceVersionConflict extends Error {
@@ -580,8 +584,11 @@ export function completeAgentTask(input: CompleteAgentTaskInput): { task: AgentT
     const resultRefs = input.resultRefs ?? [];
     if (resultRefs.length > 40 || resultRefs.some((ref) => typeof ref !== 'string' || ref.length > 500)) throw new TypeError('Task result references are invalid.');
     if ((input.events?.length ?? 0) > 20 || (input.nextTasks?.length ?? 0) > 20) throw new TypeError('A task may create at most 20 timeline events or follow-up tasks.');
-    database.prepare(`UPDATE tasks SET status = 'succeeded', result_json = ?, result_refs_json = ?, lease_owner = NULL, lease_until = NULL, updated_at = ? WHERE id = ?`)
-      .run(resultJson, JSON.stringify(resultRefs), timestamp, input.taskId);
+    if (input.waitForUser) assertText(input.waitForUser.question, 'question', 600);
+    // A stale result never waits on the user: its question is about an outdated brief.
+    const waitsForUser = Boolean(input.waitForUser) && !stale;
+    database.prepare(`UPDATE tasks SET status = ?, result_json = ?, result_refs_json = ?, lease_owner = NULL, lease_until = NULL, updated_at = ? WHERE id = ?`)
+      .run(waitsForUser ? 'waiting_input' : 'succeeded', resultJson, JSON.stringify(resultRefs), timestamp, input.taskId);
     if (stale) {
       insertEvent(input.workspaceId, { runId: task.runId, opportunityId: task.opportunityId, role: 'system', kind: 'task.stale_result', message: 'Task result was saved for history but not applied because its brief is outdated.', metadata: { taskId: task.id, expectedBriefVersion: input.expectedBriefVersion, currentBriefVersion: currentBrief?.version ?? 0 } });
       const cancelled = database.prepare(`UPDATE tasks SET status = 'cancelled', lease_owner = NULL, lease_until = NULL, updated_at = ?
@@ -620,8 +627,22 @@ export function completeAgentTask(input: CompleteAgentTaskInput): { task: AgentT
         insertTask(input.workspaceId, { ...taskInput, runId: task.runId,
           opportunityId: opportunityCreateIndex === undefined ? (taskInput.opportunityId ?? task.opportunityId) : createdOpportunities[opportunityCreateIndex].id });
       }
+      if (input.stageAdvance) {
+        const move = input.stageAdvance;
+        if (move.projectId !== task.projectId) throw new TypeError('A task can only move its own project.');
+        try {
+          const { transition } = applyStageAdvance(input.workspaceId, move.projectId, { toStage: move.toStage, expectedStage: move.expectedStage }, move.criteria);
+          insertEvent(input.workspaceId, { runId: task.runId, role: task.assignedRole, kind: 'project.stage_advanced', message: `The project moved from ${transition.fromStage} to ${transition.toStage}.`, metadata: { projectId: move.projectId, transitionId: transition.id, fromStage: transition.fromStage, toStage: transition.toStage } });
+        } catch (error) {
+          if (!(error instanceof ProjectStageError) && !(error instanceof WorkspaceVersionConflict)) throw error;
+          insertEvent(input.workspaceId, { runId: task.runId, role: 'system', kind: 'project.stage_blocked', message: `The project stayed in its stage: ${error.message}`.slice(0, 800), metadata: { projectId: move.projectId, toStage: move.toStage } });
+        }
+      }
+      if (waitsForUser) insertEvent(input.workspaceId, { runId: task.runId, opportunityId: task.opportunityId, role: task.assignedRole, kind: 'user.question', message: input.waitForUser!.question, metadata: { taskId: task.id, answered: false } });
     }
-    if (!stale) insertEvent(input.workspaceId, { runId: task.runId, opportunityId: task.opportunityId, role: task.assignedRole, kind: 'task.succeeded', message: 'Task result was saved.', metadata: { taskId: task.id, resultRefs: resultRefs.slice(0, 20) } });
+    if (!stale) insertEvent(input.workspaceId, waitsForUser
+      ? { runId: task.runId, opportunityId: task.opportunityId, role: task.assignedRole, kind: 'task.waiting_input', message: 'Task is waiting for your answer.', metadata: { taskId: task.id } }
+      : { runId: task.runId, opportunityId: task.opportunityId, role: task.assignedRole, kind: 'task.succeeded', message: 'Task result was saved.', metadata: { taskId: task.id, resultRefs: resultRefs.slice(0, 20) } });
     const failedSibling = row<{ id: string }>(database.prepare(`SELECT id FROM tasks WHERE workspace_id = ? AND run_id = ? AND id <> ? AND status = 'failed' LIMIT 1`)
       .get(input.workspaceId, task.runId, input.taskId));
     if (failedSibling) {
@@ -638,6 +659,7 @@ export function completeAgentTask(input: CompleteAgentTaskInput): { task: AgentT
       .all(input.workspaceId, task.runId, input.taskId));
     let nextRunStatus: AgentRun['status'];
     if (failedSibling) nextRunStatus = 'failed';
+    else if (waitsForUser) nextRunStatus = 'waiting_input';
     else if (draftConflict && !(input.nextTasks?.length)) nextRunStatus = 'waiting_input';
     else if (input.runStatus) nextRunStatus = input.runStatus;
     else if (stale) nextRunStatus = remaining.some(({ status }) => status === 'running') ? 'running' : 'succeeded';
@@ -950,7 +972,11 @@ export function readProjectState(workspaceId: string, projectId: string): Projec
   const drafts = rows<Record<string, unknown>>(db().prepare(`SELECT d.* FROM drafts d
     JOIN (SELECT opportunity_id, MAX(version) AS version FROM drafts WHERE workspace_id = ? GROUP BY opportunity_id) latest
     ON latest.opportunity_id = d.opportunity_id AND latest.version = d.version WHERE d.workspace_id = ? ORDER BY d.updated_at DESC`).all(workspaceId, workspaceId)).map(mapDraft);
-  return { project, playbook, brief: briefRecord ? parseJson(briefRecord.data_json, null as ResearchBrief | null) : null, runs, tasks, opportunities, drafts };
+  const entered = row<{ created_at: string }>(db().prepare('SELECT created_at FROM project_stage_transitions WHERE workspace_id = ? AND project_id = ? AND to_stage = ? ORDER BY created_at DESC LIMIT 1').get(workspaceId, projectId, project.stage));
+  return {
+    project, playbook, stageEnteredAt: entered?.created_at ?? project.createdAt,
+    brief: briefRecord ? parseJson(briefRecord.data_json, null as ResearchBrief | null) : null, runs, tasks, opportunities, drafts,
+  };
 }
 
 /**
@@ -986,26 +1012,29 @@ function mapTransition(record: Record<string, unknown>): StageTransition {
  */
 export function advanceStage(workspaceId: string, projectId: string, input: AdvanceStageInput, criteria: ExitCriteriaRegistry): { project: Project; transition: StageTransition } {
   requireWorkspace(workspaceId);
-  return withTransaction(() => {
-    const state = readProjectState(workspaceId, projectId);
-    const { project, playbook } = state;
-    if (input.expectedStage !== undefined && input.expectedStage !== project.stage) throw new WorkspaceVersionConflict('The project changed stage since it was loaded.');
-    if (project.status !== 'active') throw new ProjectStageError(`Only an active project can change stage; this one is ${project.status}.`);
-    const current = playbook.stages.findIndex(stage => stage.id === project.stage);
-    const target = playbook.stages.findIndex(stage => stage.id === input.toStage);
-    if (target < 0) throw new ProjectStageError(`${String(input.toStage)} is not a stage of this playbook.`);
-    if (target <= current) throw new ProjectStageError('A project cannot return to the current or an earlier stage.');
-    if (target !== current + 1) throw new ProjectStageError(`Finish ${playbook.stages[current + 1].name} before moving to ${playbook.stages[target].name}.`);
-    const results = evaluateExitCriteria(state, criteria);
-    const unmet = results.filter(result => !result.met);
-    if (unmet.length) throw new ProjectStageError(`${playbook.stages[current].name} is not finished: ${unmet.map(result => result.detail).join(' ')}`, results);
-    const transitionId = id('stage'); const timestamp = now();
-    db().prepare('UPDATE projects SET stage = ?, updated_at = ? WHERE id = ? AND workspace_id = ?').run(input.toStage, timestamp, projectId, workspaceId);
-    db().prepare('INSERT INTO project_stage_transitions(id, workspace_id, project_id, from_stage, to_stage, criteria_json, created_at) VALUES(?, ?, ?, ?, ?, ?, ?)')
-      .run(transitionId, workspaceId, projectId, project.stage, input.toStage, JSON.stringify(results), timestamp);
-    const transition = row<Record<string, unknown>>(db().prepare('SELECT * FROM project_stage_transitions WHERE id = ?').get(transitionId));
-    return { project: readProjectRecord(workspaceId, projectId), transition: mapTransition(transition!) };
-  });
+  return withTransaction(() => applyStageAdvance(workspaceId, projectId, input, criteria));
+}
+
+/** advanceStage without its own transaction, for callers already inside one. */
+function applyStageAdvance(workspaceId: string, projectId: string, input: AdvanceStageInput, criteria: ExitCriteriaRegistry): { project: Project; transition: StageTransition } {
+  const state = readProjectState(workspaceId, projectId);
+  const { project, playbook } = state;
+  if (input.expectedStage !== undefined && input.expectedStage !== project.stage) throw new WorkspaceVersionConflict('The project changed stage since it was loaded.');
+  if (project.status !== 'active') throw new ProjectStageError(`Only an active project can change stage; this one is ${project.status}.`);
+  const current = playbook.stages.findIndex(stage => stage.id === project.stage);
+  const target = playbook.stages.findIndex(stage => stage.id === input.toStage);
+  if (target < 0) throw new ProjectStageError(`${String(input.toStage)} is not a stage of this playbook.`);
+  if (target <= current) throw new ProjectStageError('A project cannot return to the current or an earlier stage.');
+  if (target !== current + 1) throw new ProjectStageError(`Finish ${playbook.stages[current + 1].name} before moving to ${playbook.stages[target].name}.`);
+  const results = evaluateExitCriteria(state, criteria);
+  const unmet = results.filter(result => !result.met);
+  if (unmet.length) throw new ProjectStageError(`${playbook.stages[current].name} is not finished: ${unmet.map(result => result.detail).join(' ')}`, results);
+  const transitionId = id('stage'); const timestamp = now();
+  db().prepare('UPDATE projects SET stage = ?, updated_at = ? WHERE id = ? AND workspace_id = ?').run(input.toStage, timestamp, projectId, workspaceId);
+  db().prepare('INSERT INTO project_stage_transitions(id, workspace_id, project_id, from_stage, to_stage, criteria_json, created_at) VALUES(?, ?, ?, ?, ?, ?, ?)')
+    .run(transitionId, workspaceId, projectId, project.stage, input.toStage, JSON.stringify(results), timestamp);
+  const transition = row<Record<string, unknown>>(db().prepare('SELECT * FROM project_stage_transitions WHERE id = ?').get(transitionId));
+  return { project: readProjectRecord(workspaceId, projectId), transition: mapTransition(transition!) };
 }
 
 export function listStageTransitions(workspaceId: string, projectId: string): StageTransition[] {

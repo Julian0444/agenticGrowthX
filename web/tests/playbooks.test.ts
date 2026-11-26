@@ -49,7 +49,7 @@ function draft(opportunityId: string): EventDraftRecord {
 function state(overrides: Partial<ProjectState> = {}): ProjectState {
   return {
     project: { id: 'project_1', playbookId: SPONSOR_PLAYBOOK.id, stage: 'intake', goal: 'Sponsor events', budget: { amount: 15000, currency: 'USD' }, status: 'active', createdAt: timestamp, updatedAt: timestamp },
-    playbook: SPONSOR_PLAYBOOK, brief, runs: [], tasks: [], opportunities: [], drafts: [], ...overrides,
+    playbook: SPONSOR_PLAYBOOK, stageEnteredAt: timestamp, brief, runs: [], tasks: [], opportunities: [], drafts: [], ...overrides,
   };
 }
 

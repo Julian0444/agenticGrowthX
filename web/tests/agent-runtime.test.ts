@@ -94,6 +94,10 @@ test('each role receives only its bounded tool allowlist', () => {
   assert.ok(!names('lead').includes('searchCatalog'));
   assert.ok(!names('scout').includes('proposeDraftRevision'));
   assert.ok(!names('partnerships').includes('proposePlan'));
+  for (const tool of ['readProject', 'advanceStage', 'askUser']) {
+    assert.ok(names('lead').includes(tool), `lead has ${tool}`);
+    for (const role of ['scout', 'partnerships', 'producer'] as const) assert.ok(!names(role).includes(tool), `${role} lacks ${tool}`);
+  }
   for (const role of ['lead', 'scout', 'partnerships', 'producer'] as const) {
     assert.ok(names(role).includes('completeTask'));
   }

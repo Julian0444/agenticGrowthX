@@ -13,6 +13,8 @@ import * as workspaceRepository from '../workspace/repository';
 import { groundEventDesign } from '../taste/client';
 import { TASTE_OPPORTUNITIES, budgetRange } from '../../demo/taste-labs';
 import type { EventDesignBrief } from '../../contracts/company-brand';
+import type { ExitCriterionResult, ProjectState } from '../../contracts/project';
+import { PLAYBOOK_EXIT_CRITERIA } from '../pipeline/playbooks';
 
 export interface ClaimedAgentTask {
   workspaceId: string;
@@ -27,6 +29,8 @@ export interface ClaimedAgentTask {
   draft: EventDraftRecord | null;
   workerId: string;
   store: AgentRuntimeStore;
+  /** The task's project at claim time, or null for work outside a project. */
+  project: ProjectState | null;
 }
 
 export interface StagedOpportunityCreate {
@@ -72,9 +76,10 @@ export interface AgentRuntimeRepository {
   readCompanyBrand?: typeof workspaceRepository.readCompanyBrand;
   saveCompanyBrand?: typeof workspaceRepository.saveCompanyBrand;
   provisionEventPreview?: typeof workspaceRepository.provisionEventPreview;
+  readProjectState?: typeof workspaceRepository.readProjectState;
 }
 
-type AgentRuntimeStore = Required<Pick<AgentRuntimeRepository, 'readCompanyBrand' | 'saveCompanyBrand' | 'provisionEventPreview'>>;
+type AgentRuntimeStore = Required<Pick<AgentRuntimeRepository, 'readCompanyBrand' | 'saveCompanyBrand' | 'provisionEventPreview' | 'readProjectState'>>;
 
 export interface AgentRuntimeDependencies {
   repository: AgentRuntimeRepository;
@@ -106,6 +111,10 @@ interface StagedState {
   outreachDrafts: Array<Record<string, unknown>>;
   replySummaries: Array<Record<string, unknown>>;
   toolEvents: AgentTaskCompletion['events'];
+  /** A stage move checked against saved work; re-checked when the task completes. */
+  stageAdvance: { toStage: string; expectedStage: string } | null;
+  /** A question for the user; the task then waits for input. */
+  userQuestion: string | null;
 }
 
 const MAX_CANDIDATES = 3;
@@ -116,8 +125,67 @@ const MAX_TOOL_CALLS = 16;
 // A three-candidate Scout run can need up to ten serial model turns (search,
 // inspect/save each candidate, stage the Lead follow-up, and finalize).
 const MAX_MODEL_ROUNDS = 12;
+// Limits for work outside a project. Project work uses its playbook stage limits.
 const MAX_DERIVED_TASKS = 1;
 const MAX_TOTAL_RUN_TASKS = 10;
+const MAX_RUN_SCOUT_PASSES = 1;
+
+interface TaskLimits {
+  scope: 'run' | 'stage';
+  stageName: string | null;
+  allowedRoles: WorkspaceAgentRole[] | null;
+  maxFollowUps: number;
+  maxTasks: number;
+  tasksUsed: number;
+  maxScoutPasses: number;
+  scoutPassesUsed: number;
+}
+
+const ROLE_NAMES: Record<WorkspaceAgentRole, string> = { lead: 'Lead', scout: 'Scout', partnerships: 'Partnerships', producer: 'Producer' };
+
+function currentStage(project: ProjectState) {
+  const stage = project.playbook.stages.find(item => item.id === project.project.stage);
+  if (!stage) throw new Error(`Project stage ${project.project.stage} is not part of playbook ${project.playbook.id}.`);
+  return stage;
+}
+
+/**
+ * Stage limits count work across all of the project's runs since it entered
+ * the stage. Without a project, today's per-run limits apply. Only Lead may
+ * stage several follow-ups (up to maxParallel) in one decision.
+ */
+function taskLimits(context: ClaimedAgentTask): TaskLimits {
+  const project = context.project;
+  if (!project) {
+    return {
+      scope: 'run', stageName: null, allowedRoles: null, maxFollowUps: MAX_DERIVED_TASKS, maxTasks: MAX_TOTAL_RUN_TASKS, tasksUsed: context.tasks.length,
+      maxScoutPasses: MAX_RUN_SCOUT_PASSES, scoutPassesUsed: context.tasks.filter(item => item.assignedRole === 'scout' && item.status === 'succeeded').length,
+    };
+  }
+  const stage = currentStage(project);
+  const inStage = project.tasks.filter(item => item.createdAt >= project.stageEnteredAt);
+  return {
+    scope: 'stage', stageName: stage.name, allowedRoles: stage.allowedRoles,
+    maxFollowUps: context.task.assignedRole === 'lead' ? stage.limits.maxParallel : 1,
+    maxTasks: stage.limits.maxTasks, tasksUsed: inStage.length, maxScoutPasses: stage.limits.maxScoutPasses,
+    scoutPassesUsed: inStage.filter(item => item.assignedRole === 'scout' && item.status !== 'failed' && item.status !== 'cancelled').length,
+  };
+}
+
+function projectView(context: ClaimedAgentTask): Record<string, unknown> | null {
+  const project = context.project;
+  if (!project) return null;
+  const stage = currentStage(project);
+  const limits = taskLimits(context);
+  const next = project.playbook.stages[project.playbook.stages.indexOf(stage) + 1];
+  return {
+    id: project.project.id, goal: project.project.goal, budget: project.project.budget, status: project.project.status, playbook: project.playbook.id,
+    stage: { id: stage.id, name: stage.name, allowedRoles: stage.allowedRoles, limits: stage.limits },
+    usage: { tasksInStage: limits.tasksUsed, scoutPassesInStage: limits.scoutPassesUsed },
+    exitCriteria: workspaceRepository.evaluateExitCriteria(project, PLAYBOOK_EXIT_CRITERIA),
+    nextStage: next ? { id: next.id, name: next.name } : null,
+  };
+}
 const MAX_FETCH_BYTES = 192 * 1024;
 const MAX_SOURCE_FETCH_ATTEMPTS = 2;
 
@@ -389,10 +457,25 @@ function hasInterpretedInboundReply(context: ClaimedAgentTask, opportunityId: st
 function normalizeTaskInput(value: Record<string, unknown>, context: ClaimedAgentTask, state: StagedState): StagedTask {
   const assignedRole = value.assignedRole;
   if (assignedRole !== 'lead' && assignedRole !== 'scout' && assignedRole !== 'partnerships' && assignedRole !== 'producer') throw new Error('Unknown follow-up role.');
-  if (assignedRole === 'scout' && context.tasks.some(item => item.assignedRole === 'scout' && item.status === 'succeeded')) {
-    throw new Error('Scout has already completed its one catalog research pass for this run. Use the existing evidence to make a provisional plan, ask Partnerships to prepare clarification questions, or wait for more information.');
+  if (state.userQuestion) throw new Error('You asked the user a question. Finish and wait for the answer instead of staging more work.');
+  const limits = taskLimits(context);
+  if (context.project && context.project.project.status !== 'active') throw new Error(`This project is ${context.project.project.status}; it cannot take new work.`);
+  if (limits.allowedRoles && !limits.allowedRoles.includes(assignedRole)) {
+    throw new Error(`${ROLE_NAMES[assignedRole]} is not part of the ${limits.stageName} stage. This stage allows: ${limits.allowedRoles.map(role => ROLE_NAMES[role]).join(', ')}.`);
   }
-  if (state.nextTasks.length >= MAX_DERIVED_TASKS || context.tasks.length + state.nextTasks.length >= MAX_TOTAL_RUN_TASKS) throw new Error('This run reached its follow-up task limit.');
+  if (assignedRole === 'scout') {
+    const stagedScouts = limits.scope === 'stage' ? state.nextTasks.filter(item => item.assignedRole === 'scout').length : 0;
+    if (limits.scoutPassesUsed + stagedScouts >= limits.maxScoutPasses) {
+      throw new Error(limits.scope === 'run'
+        ? 'Scout has already completed its one catalog research pass for this run. Use the existing evidence to make a provisional plan, ask Partnerships to prepare clarification questions, or wait for more information.'
+        : `Scout has used all ${limits.maxScoutPasses} research passes for the ${limits.stageName} stage. Use the existing evidence, or advance the stage when its exit criteria are met.`);
+    }
+  }
+  if (state.nextTasks.length >= limits.maxFollowUps || limits.tasksUsed + state.nextTasks.length >= limits.maxTasks) {
+    throw new Error(limits.scope === 'run' ? 'This run reached its follow-up task limit.'
+      : state.nextTasks.length >= limits.maxFollowUps ? `Stage at most ${limits.maxFollowUps} follow-up task${limits.maxFollowUps === 1 ? '' : 's'} in one decision.`
+        : `The ${limits.stageName} stage reached its limit of ${limits.maxTasks} tasks.`);
+  }
   const objective = String(value.objective).trim();
   if (context.tasks.some(item => item.objective.trim().toLowerCase() === objective.toLowerCase()) || state.nextTasks.some(item => item.objective.toLowerCase() === objective.toLowerCase())) throw new Error('A task with this objective already exists in this run.');
   const opportunityId = value.opportunityId === null ? null : String(value.opportunityId);
@@ -531,6 +614,38 @@ function toolHandler(
     }
     case 'createTask':
     case 'requestTask': return { staged: true, task: normalizeTaskInput(args, context, state) };
+    case 'readProject': {
+      const view = projectView(context);
+      if (!view) throw new Error('This task is not part of a project.');
+      return view;
+    }
+    case 'advanceStage': {
+      if (context.task.assignedRole !== 'lead') throw new Error('Only Lead can move a project to its next stage.');
+      if (!context.project) throw new Error('This task is not part of a project.');
+      if (state.stageAdvance) throw new Error('A stage move is already staged for this task.');
+      // Check against saved work. Changes staged in this same task count only after it completes.
+      const fresh = context.store.readProjectState(context.workspaceId, context.project.project.id);
+      if (fresh.project.status !== 'active') throw new Error(`This project is ${fresh.project.status}; it cannot change stage.`);
+      const stages = fresh.playbook.stages;
+      const current = stages.findIndex(item => item.id === fresh.project.stage);
+      const next = stages[current + 1];
+      if (!next) throw new Error(`${stages[current]?.name ?? 'This'} is the final stage.`);
+      if (String(args.toStage) !== next.id) throw new Error(`The next stage is ${next.name} (${next.id}); stages move one at a time.`);
+      const criteria: ExitCriterionResult[] = workspaceRepository.evaluateExitCriteria(fresh, PLAYBOOK_EXIT_CRITERIA);
+      const unmet = criteria.filter(item => !item.met);
+      if (unmet.length) throw new Error(`${stages[current].name} is not finished: ${unmet.map(item => item.detail).join(' ')}`);
+      state.stageAdvance = { toStage: next.id, expectedStage: fresh.project.stage };
+      return { staged: true, fromStage: fresh.project.stage, toStage: next.id, criteria, note: 'The move is re-checked and applied when this task completes.' };
+    }
+    case 'askUser': {
+      if (context.task.assignedRole !== 'lead') throw new Error('Only Lead can ask the user a question.');
+      if (state.userQuestion) throw new Error('Ask one question at a time.');
+      if (state.nextTasks.length) throw new Error('Ask the user before staging follow-up work, or finish without asking.');
+      const question = String(args.question ?? '').trim();
+      if (question.length < 10 || question.length > 600) throw new Error('Ask a clear question of 10-600 characters.');
+      state.userQuestion = question;
+      return { staged: true, waitingForUser: true, note: 'After you finish, this task waits for the user. Do not stage other work.' };
+    }
     case 'proposePlan': {
       const opportunity = checkOpportunity(context, args.opportunityId);
       const refs = Array.isArray(args.evidenceIds) ? args.evidenceIds as string[] : [];
@@ -650,6 +765,7 @@ async function runModel(
       task: { id: context.task.id, objective: context.task.objective, inputRefs: context.task.inputRefs, resultRefs: context.task.resultRefs },
       currentBriefVersion: context.briefVersion,
       brief: briefView(context.brief),
+      project: projectView(context),
       brand: context.store.readCompanyBrand(context.workspaceId),
       assignedOpportunity: context.opportunity,
       opportunities: context.opportunities.slice(0, 12),
@@ -717,7 +833,8 @@ async function runModel(
   throw new Error(`The role reached its limit of ${MAX_MODEL_ROUNDS} model rounds without completing the task.`);
 }
 
-function runStatus(context: ClaimedAgentTask, result: FinalResult, nextTasks: StagedTask[]): AgentTaskCompletion['runStatus'] {
+function runStatus(context: ClaimedAgentTask, result: FinalResult, nextTasks: StagedTask[], userQuestion: string | null = null): AgentTaskCompletion['runStatus'] {
+  if (userQuestion) return 'waiting_input';
   const waiting = context.tasks.some(task => task.id !== context.task.id && (task.status === 'waiting_input' || task.status === 'waiting_approval'));
   if (waiting || ((result.nextRecommendedAction === 'wait' || result.nextRecommendedAction === 'ask_organizer') && nextTasks.length === 0)) return 'waiting_input';
   const pending = nextTasks.length > 0 || context.tasks.some(task => task.id !== context.task.id && (task.status === 'queued' || task.status === 'running'));
@@ -728,9 +845,10 @@ function ensureRoleFollowup(context: ClaimedAgentTask, state: StagedState): void
   const hasQueuedLead = context.tasks.some(task => task.id !== context.task.id && task.assignedRole === 'lead'
     && (task.status === 'queued' || task.status === 'running'))
     || state.nextTasks.some(task => task.assignedRole === 'lead');
-  if (hasQueuedLead || context.tasks.length + state.nextTasks.length >= MAX_TOTAL_RUN_TASKS) return;
+  const limits = taskLimits(context);
+  if (hasQueuedLead || limits.tasksUsed + state.nextTasks.length >= limits.maxTasks) return;
   if (context.task.assignedRole === 'scout' && state.toolEvents.some(event => event.kind === 'catalog_search')) {
-    if (state.nextTasks.length >= MAX_DERIVED_TASKS) state.nextTasks.pop();
+    if (state.nextTasks.length >= limits.maxFollowUps) state.nextTasks.pop();
     const first = state.opportunityCreates[0];
     state.nextTasks.push({
       assignedRole: 'lead',
@@ -745,7 +863,7 @@ function ensureRoleFollowup(context: ClaimedAgentTask, state: StagedState): void
   if (context.task.assignedRole === 'partnerships'
     && context.events.some(event => event.kind === 'inbound.simulated')
     && state.replySummaries.length > 0) {
-    if (state.nextTasks.length >= MAX_DERIVED_TASKS) state.nextTasks.pop();
+    if (state.nextTasks.length >= limits.maxFollowUps) state.nextTasks.pop();
     const reply = state.replySummaries.at(-1)!;
     state.nextTasks.push({
       assignedRole: 'lead',
@@ -772,6 +890,12 @@ function timelineEvents(
 }
 
 export async function executeClaimedTask(claim: ClaimedTask, dependencies: AgentRuntimeDependencies): Promise<FinalResult> {
+  const store: AgentRuntimeStore = {
+    readCompanyBrand: dependencies.repository.readCompanyBrand ?? workspaceRepository.readCompanyBrand,
+    saveCompanyBrand: dependencies.repository.saveCompanyBrand ?? workspaceRepository.saveCompanyBrand,
+    provisionEventPreview: dependencies.repository.provisionEventPreview ?? workspaceRepository.provisionEventPreview,
+    readProjectState: dependencies.repository.readProjectState ?? workspaceRepository.readProjectState,
+  };
   const context: ClaimedAgentTask = {
     workspaceId: claim.workspaceId,
     task: claim,
@@ -784,11 +908,8 @@ export async function executeClaimedTask(claim: ClaimedTask, dependencies: Agent
     events: claim.runEvents,
     draft: claim.draft,
     workerId: claim.leaseOwner,
-    store: {
-      readCompanyBrand: dependencies.repository.readCompanyBrand ?? workspaceRepository.readCompanyBrand,
-      saveCompanyBrand: dependencies.repository.saveCompanyBrand ?? workspaceRepository.saveCompanyBrand,
-      provisionEventPreview: dependencies.repository.provisionEventPreview ?? workspaceRepository.provisionEventPreview,
-    },
+    store,
+    project: claim.projectId ? store.readProjectState(claim.workspaceId, claim.projectId) : null,
   };
   const client = dependencies.client ?? new AnthropicModelClient();
   const fetcher = dependencies.fetcher ?? fetch;
@@ -797,6 +918,7 @@ export async function executeClaimedTask(claim: ClaimedTask, dependencies: Agent
   const state: StagedState = {
     candidates: new Map(), catalogSearchResult: null, evidence: new Map(), fetchedSources: new Map(), sourceFetchAttempts: 0, claims: [], opportunityCreates: [],
     opportunityUpdate: null, draftRevision: null, nextTasks: [], outreachDrafts: [], replySummaries: [], toolEvents: [],
+    stageAdvance: null, userQuestion: null,
   };
   try {
     const result = await runModel(context, state, client, fetcher, now);
@@ -842,7 +964,10 @@ export async function executeClaimedTask(claim: ClaimedTask, dependencies: Agent
         idempotencyKey: `derived:${context.task.id}:${index}`,
         ...(task.opportunityCreateIndex == null ? {} : { opportunityCreateIndex: task.opportunityCreateIndex }),
       })),
-      runStatus: runStatus(context, result, state.nextTasks),
+      runStatus: runStatus(context, result, state.nextTasks, state.userQuestion),
+      waitForUser: state.userQuestion ? { question: state.userQuestion } : undefined,
+      stageAdvance: state.stageAdvance && context.project
+        ? { ...state.stageAdvance, projectId: context.project.project.id, criteria: PLAYBOOK_EXIT_CRITERIA } : undefined,
     };
     dependencies.repository.completeAgentTask(completion);
     return result;

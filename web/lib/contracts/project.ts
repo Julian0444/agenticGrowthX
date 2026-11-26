@@ -60,6 +60,8 @@ export interface CreateProjectInput {
 export interface ProjectState {
   project: Project;
   playbook: Playbook;
+  /** When the project entered its current stage; stage limits count work since then. */
+  stageEnteredAt: string;
   /** The workspace's latest brief, or null before one is saved. */
   brief: ResearchBrief | null;
   runs: AgentRun[];
