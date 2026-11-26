@@ -162,6 +162,7 @@ const roleTools: Record<WorkspaceAgentRole, AnthropicTool[]> = {
     tool('scheduleAsset', 'Move a drafted asset to a different send time before the event (ISO date and time). Without it, the calendar time is used.', {
       type: 'object', properties: { slot: { type: 'string', minLength: 3, maxLength: 60 }, scheduledFor: { type: 'string', minLength: 10, maxLength: 40 } }, required: ['slot', 'scheduledFor'], additionalProperties: false,
     }),
+    tool('prepareLumaEvent', 'Prepare the Luma registration page for the event from confirmed facts only (title, date, start time, time zone, venue, description) and ask a person to approve publishing it. Refused while any required fact is unconfirmed.', { type: 'object', properties: { opportunityId: stringId, visibility: { type: 'string', enum: ['public', 'private'] } }, required: ['opportunityId', 'visibility'], additionalProperties: false }),
     tool('requestApproval', 'Ask a person to approve a drafted asset. Approved assets are copy-ready at their scheduled time; nothing is posted or sent by asking.', { type: 'object', properties: { slot: { type: 'string', minLength: 3, maxLength: 60 } }, required: ['slot'], additionalProperties: false }),
   ],
   partnerships: [
@@ -219,6 +220,7 @@ const roleTools: Record<WorkspaceAgentRole, AnthropicTool[]> = {
       required: ['title', 'description', 'audience', 'format', 'agenda', 'host', 'cta', 'date', 'timezone', 'location', 'productionBrief', 'sourceRefs', 'experience', 'coverImageUrl'],
       additionalProperties: false,
     }),
+    tool('prepareLumaEvent', 'Prepare the Luma registration page for the event from confirmed facts only and ask a person to approve publishing it. Refused while the date, start time or time zone is unconfirmed.', { type: 'object', properties: { opportunityId: stringId, visibility: { type: 'string', enum: ['public', 'private'] } }, required: ['opportunityId', 'visibility'], additionalProperties: false }),
     tool('requestTask', 'Stage one bounded task when a different role must continue the work.', taskSchema),
   ],
 };

@@ -30,6 +30,7 @@ import { insertTerm, listTerms, readLabel, saveLabel, suppressAndWithdraw } from
 import { classifyReply, statedInReply, type ReplyLabel } from '../outreach/replies';
 import { insertApprovalRequest } from '../approvals/store';
 import { buildCalendar, CAMPAIGN_CHANNELS, confirmedFacts, copyProblems, type CalendarSlot, type CampaignChannel, type ConfirmedFacts } from '../campaigns/facts';
+import { buildLumaPayload, type LumaEventPayload } from '../campaigns/luma-payload';
 import { attachApproval, listCampaigns, upsertAsset, upsertCampaign, type CampaignAssetContent } from '../campaigns/store';
 import type { SaveContactInput } from '../../contracts/outreach';
 import { FIT_DISCLAIMER, fitEventFromDetail, rankByFit, scoreFit, sponsorTierCosts, type FitEvent, type FitScore } from '../pipeline/scoring';
@@ -167,6 +168,8 @@ interface StagedState {
   campaignPlan: { opportunityId: string; name: string; channels: CampaignChannel[]; facts: ConfirmedFacts; calendar: CalendarSlot[]; skipped: string[] } | null;
   /** Assets drafted in this task, by calendar slot. */
   campaignAssets: Map<string, { slot: CalendarSlot; content: CampaignAssetContent; creativeUrl: string | null; scheduledFor: string; approve: boolean }>;
+  /** Luma pages to request approval for. */
+  lumaEvents: Array<{ opportunityId: string; title: string; draftVersion: number; luma: LumaEventPayload }>;
 }
 
 const MAX_CANDIDATES = 3;
@@ -324,6 +327,18 @@ function campaignEffects(context: ClaimedAgentTask, state: StagedState, stagedAt
     });
     return events;
   }];
+}
+
+/** One publish_event approval per prepared Luma page. */
+function lumaEffects(context: ClaimedAgentTask, state: StagedState, stagedAt: Date): NonNullable<CompleteAgentTaskInput['effects']> {
+  return state.lumaEvents.map(item => () => {
+    const approval = insertApprovalRequest(context.workspaceId, {
+      kind: 'publish_event', payload: { opportunityId: item.opportunityId, draftVersion: item.draftVersion, luma: item.luma },
+      summary: `Publish "${item.title}" on Luma (${item.luma.visibility})`.slice(0, 500), recipient: null, channel: 'luma', account: 'Your Luma calendar',
+      requestedBy: context.task.assignedRole, projectId: context.project?.project.id ?? null, opportunityId: item.opportunityId, taskId: context.task.id,
+    }, stagedAt);
+    return [{ role: context.task.assignedRole, kind: 'luma.approval_requested', opportunityId: item.opportunityId, message: `The registration page for ${item.title} is ready for your approval. Nothing is published until you approve it.`, metadata: { approvalId: approval.id, startAt: item.luma.start_at } }];
+  });
 }
 
 /** Commit staged outreach: drafts with approval requests, labels, suppressions and stated terms. */
@@ -1013,6 +1028,17 @@ async function toolHandler(
       state.outreachDrafts.push({ contactId: target.contactId, to: target.address, subject: args.subject, steps: steps.length, sequenceId, simulated: false, sent: false, approvalRequired: true });
       return { staged: true, sent: false, to: target.address, steps: steps.map((step, index) => ({ step: index + 1, sendAfterDays: step.sendAfterDays })), approval: 'Each step needs its own approval; nothing is sent until then.' };
     }
+    case 'prepareLumaEvent': {
+      if (context.task.assignedRole !== 'campaign' && context.task.assignedRole !== 'producer') throw new Error('Only Producer and Campaign Launcher prepare event pages.');
+      const opportunity = checkOpportunity(context, args.opportunityId);
+      if (opportunity.action !== 'host') throw new Error('Only an event the client hosts gets a registration page.');
+      const facts = confirmedFacts(context.workspaceId, opportunity.id);
+      if (!facts) throw new Error('This event has no draft yet.');
+      const built = buildLumaPayload(facts, { visibility: args.visibility === 'private' ? 'private' : 'public' });
+      if (!built.ok) throw new Error(`The page cannot be prepared yet; it needs ${built.missing.join(', ')}. The user confirms these in the event draft.`);
+      state.lumaEvents = [...state.lumaEvents.filter(item => item.opportunityId !== opportunity.id), { opportunityId: opportunity.id, title: facts.title, draftVersion: facts.draftVersion, luma: built.payload }];
+      return { staged: true, published: false, page: built.payload, note: 'A person approves the exact page before it is published.' };
+    }
     case 'readCampaignContext': {
       if (context.task.assignedRole !== 'campaign') throw new Error('Only Campaign Launcher reads campaign context.');
       const brand = context.store.readCompanyBrand(context.workspaceId);
@@ -1395,7 +1421,7 @@ export async function executeClaimedTask(claim: ClaimedTask, dependencies: Agent
   const state: StagedState = {
     candidates: new Map(), catalogSearchResult: null, evidence: new Map(), fetchedSources: new Map(), sourceFetchAttempts: 0, claims: [], opportunityCreates: [],
     opportunityUpdate: null, draftRevision: null, nextTasks: [], outreachDrafts: [], replySummaries: [], toolEvents: [],
-    stageAdvance: null, userQuestion: null, webPages: new Map(), extractions: new Map(), discoveries: [], fitScores: new Map(), qualifications: [], contactCandidates: new Map(), contacts: [], outbound: [], approvalRequests: [], replyLabels: [], suppressions: [], terms: [], campaignPlan: null, campaignAssets: new Map(),
+    stageAdvance: null, userQuestion: null, webPages: new Map(), extractions: new Map(), discoveries: [], fitScores: new Map(), qualifications: [], contactCandidates: new Map(), contacts: [], outbound: [], approvalRequests: [], replyLabels: [], suppressions: [], terms: [], campaignPlan: null, campaignAssets: new Map(), lumaEvents: [],
   };
   try {
     const result = await runModel(context, state, client, fetcher, now);
@@ -1447,7 +1473,7 @@ export async function executeClaimedTask(claim: ClaimedTask, dependencies: Agent
       })),
       runStatus: runStatus(context, result, state.nextTasks, state.userQuestion),
       waitForUser: state.userQuestion ? { question: state.userQuestion } : undefined,
-      effects: [...(discoveryEffects(context, state) ?? []), ...contactEffects(context, state), ...outreachEffects(context, state, now()), ...campaignEffects(context, state, now())],
+      effects: [...(discoveryEffects(context, state) ?? []), ...contactEffects(context, state), ...outreachEffects(context, state, now()), ...campaignEffects(context, state, now()), ...lumaEffects(context, state, now())],
       stageAdvance: state.stageAdvance && context.project
         ? { ...state.stageAdvance, projectId: context.project.project.id, criteria: PLAYBOOK_EXIT_CRITERIA } : undefined,
     };

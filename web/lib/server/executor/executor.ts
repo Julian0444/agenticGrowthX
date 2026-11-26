@@ -1,35 +1,110 @@
 import { randomUUID } from 'node:crypto';
 import { database as db, transaction as withTransaction } from '@growthx/storage';
 import type { ApprovalRequest, ExecuteOutcome, SendEmailPayload } from '../../contracts/approval';
-import { mapApproval, mapExecution, payloadHash, readExecution } from '../approvals/store';
-import { WorkspaceNotFound } from '../workspace/repository';
-import { complianceFromEnv, prepareEmail, sentInLastDay, type ComplianceConfig, type PreparedEmail } from './compliance';
+import { canonicalJson, mapApproval, mapExecution, payloadHash, readExecution } from '../approvals/store';
+import { confirmedFacts } from '../campaigns/facts';
+import { buildLumaPayload, type LumaEventPayload } from '../campaigns/luma-payload';
+import { recordTaskEvent, WorkspaceNotFound } from '../workspace/repository';
+import { complianceFromEnv, prepareEmail, sentInLastDay, type ComplianceConfig } from './compliance';
 import { deliversRealEmail, type EmailProvider } from './providers/email';
+import type { LumaProvider } from './providers/luma';
 
 // The only code that acts on the outside world. It runs an approval request
 // once, and only when: a person approved it, it has not expired, it is due,
-// and the stored payload still hashes to what was approved (for email, the
-// draft must also still match it and the recipient must not be suppressed).
-// Agents cannot import this module (see tests/import-boundary.test.ts).
+// and the stored payload still hashes to what was approved. Each kind then
+// re-checks its own source of truth (the email draft, the confirmed event
+// facts) before acting. Agents cannot import this module
+// (see tests/import-boundary.test.ts).
 
 export interface ExecutorProviders {
   email?: EmailProvider | null;
+  luma?: LumaProvider | null;
 }
 
 type Row = Record<string, unknown>;
+type Refusal = Extract<ExecuteOutcome, { outcome: 'refused' }>;
+interface ActionResult { externalId: string | null; externalUrl: string | null; simulated: boolean; result: Record<string, unknown> }
 
-function refuse(reason: Extract<ExecuteOutcome, { outcome: 'refused' }>['reason'], detail: string): ExecuteOutcome {
+/** What a kind does once every check passed. claim() runs in the claiming transaction; finish() in the closing one. */
+interface Action {
+  provider: string;
+  claim(now: string): void;
+  perform(): Promise<ActionResult>;
+  succeeded(result: ActionResult, finished: string): string | null;
+  failed(finished: string): void;
+}
+
+function refuse(reason: Refusal['reason'], detail: string): Refusal {
   return { outcome: 'refused', reason, detail };
 }
 
-function sendEmailPayload(approval: ApprovalRequest): SendEmailPayload | null {
+function emailAction(workspaceId: string, approval: ApprovalRequest, providers: ExecutorProviders, now: Date, compliance: ComplianceConfig): Refusal | Action {
   const payload = approval.payload as Partial<SendEmailPayload>;
-  return typeof payload.messageId === 'string' && typeof payload.to === 'string' && typeof payload.subject === 'string' && typeof payload.body === 'string'
-    ? { messageId: payload.messageId, to: payload.to, subject: payload.subject, body: payload.body } : null;
+  if (typeof payload.messageId !== 'string' || typeof payload.to !== 'string' || typeof payload.subject !== 'string' || typeof payload.body !== 'string') return refuse('payload_changed', 'The approved payload is not a complete email.');
+  const email = payload as SendEmailPayload;
+  const message = db().prepare(`SELECT * FROM messages WHERE id = ? AND workspace_id = ? AND direction = 'outbound'`).get(email.messageId, workspaceId) as Row | undefined;
+  if (!message || String(message.to_address) !== email.to || String(message.subject) !== email.subject || String(message.body) !== email.body) {
+    return refuse('payload_changed', 'The draft changed after it was approved; approve the new version instead.');
+  }
+  if (!['draft', 'queued'].includes(String(message.status))) return refuse('not_approved', `The draft is ${String(message.status)} and cannot be sent.`);
+  if (db().prepare('SELECT 1 FROM suppression_list WHERE workspace_id = ? AND address = ?').get(workspaceId, email.to.toLowerCase())) return refuse('suppressed', `${email.to} is on the suppression list.`);
+  const provider = providers.email;
+  if (!provider) return refuse('no_provider', 'No email provider is configured.');
+  if (sentInLastDay(workspaceId, now) >= compliance.dailyCap) return refuse('cap_reached', `This workspace reached its limit of ${compliance.dailyCap} emails in 24 hours; it will run when there is room.`);
+  const prepared = prepareEmail({ workspaceId, threadId: String(message.thread_id), to: email.to, body: email.body, realDelivery: deliversRealEmail(provider) }, compliance);
+  if ('refused' in prepared) return refuse('not_configured', prepared.refused);
+  return {
+    provider: provider.name,
+    claim: at => { db().prepare(`UPDATE messages SET status = 'queued', updated_at = ? WHERE id = ? AND workspace_id = ?`).run(at, email.messageId, workspaceId); },
+    perform: async () => {
+      const sent = await provider.send({ ...email, body: prepared.body, from: provider.account, replyTo: prepared.replyTo, headers: prepared.headers });
+      return { externalId: sent.providerMessageId, externalUrl: sent.externalUrl ?? null, simulated: sent.simulated, result: { to: email.to, from: provider.account, replyTo: prepared.replyTo, sentBody: prepared.body, unsubscribeUrl: prepared.unsubscribeUrl } };
+    },
+    succeeded: (result, finished) => {
+      try {
+        db().prepare(`UPDATE messages SET status = 'sent', from_address = ?, provider = ?, provider_message_id = ?, simulated = ?, sent_at = ?, updated_at = ? WHERE id = ? AND workspace_id = ?`)
+          .run(provider.account, provider.name, result.externalId, result.simulated ? 1 : 0, finished, finished, email.messageId, workspaceId);
+        return null;
+      } catch (failure) {
+        // The address was suppressed while the provider call ran; the provider already accepted it, so record that truthfully.
+        return failure instanceof Error && /SUPPRESSED_RECIPIENT/.test(failure.message) ? 'Sent, but the recipient was suppressed while sending.' : (failure instanceof Error ? failure.message : 'The message could not be updated.');
+      }
+    },
+    failed: finished => { db().prepare(`UPDATE messages SET status = 'failed', updated_at = ? WHERE id = ? AND workspace_id = ?`).run(finished, email.messageId, workspaceId); },
+  };
+}
+
+function publishAction(workspaceId: string, approval: ApprovalRequest, providers: ExecutorProviders): Refusal | Action {
+  const payload = approval.payload as { opportunityId?: string; luma?: LumaEventPayload };
+  if (typeof payload.opportunityId !== 'string' || !payload.luma) return refuse('payload_changed', 'The approved payload is not a complete event page.');
+  // The page may only publish what is still confirmed: rebuild it from the current draft and compare.
+  const facts = confirmedFacts(workspaceId, payload.opportunityId);
+  const rebuilt = facts ? buildLumaPayload(facts, { visibility: payload.luma.visibility }) : null;
+  if (!rebuilt?.ok) return refuse('payload_changed', `The event details are no longer confirmed${rebuilt && !rebuilt.ok ? ` (missing ${rebuilt.missing.join(', ')})` : ''}.`);
+  if (canonicalJson(rebuilt.payload) !== canonicalJson(payload.luma)) return refuse('payload_changed', 'The event details changed after approval; approve the new version instead.');
+  const provider = providers.luma;
+  if (!provider) return refuse('no_provider', 'No Luma calendar is connected (set LUMA_API_KEY).');
+  return {
+    provider: provider.name,
+    claim: () => undefined,
+    perform: async () => {
+      const created = await provider.createEvent(payload.luma!);
+      return { externalId: created.eventId, externalUrl: created.url, simulated: created.simulated, result: { calendar: provider.account, name: payload.luma!.name, startAt: payload.luma!.start_at } };
+    },
+    succeeded: (result, finished) => {
+      recordTaskEvent(workspaceId, approval.taskId, {
+        role: 'system', kind: result.simulated ? 'executor.publish_simulated' : 'executor.published', opportunityId: approval.opportunityId,
+        message: result.simulated ? `The approved event page ran with the demo Luma provider; nothing was published.` : `The approved event page is live on Luma${result.externalUrl ? `: ${result.externalUrl}` : ''}.`,
+        metadata: { approvalId: approval.id, externalId: result.externalId, externalUrl: result.externalUrl, simulated: result.simulated, finishedAt: finished },
+      });
+      return null;
+    },
+    failed: () => undefined,
+  };
 }
 
 /** Checks that must all pass before anything runs. Call inside a transaction. */
-function preflight(workspaceId: string, approval: ApprovalRequest, providers: ExecutorProviders, now: Date, compliance: ComplianceConfig): ExecuteOutcome | { ok: true; provider: string; prepared: PreparedEmail } {
+function preflight(workspaceId: string, approval: ApprovalRequest, providers: ExecutorProviders, now: Date, compliance: ComplianceConfig): Refusal | Action {
   if (approval.status !== 'approved') return refuse('not_approved', `This request is ${approval.status}; only an approved request can run.`);
   if (approval.expiresAt <= now.toISOString()) {
     db().prepare(`UPDATE approval_requests SET status = 'expired', updated_at = ? WHERE id = ?`).run(now.toISOString(), approval.id);
@@ -37,22 +112,9 @@ function preflight(workspaceId: string, approval: ApprovalRequest, providers: Ex
   }
   if (approval.scheduledFor && approval.scheduledFor > now.toISOString()) return refuse('scheduled', `This request is scheduled for ${approval.scheduledFor}.`);
   if (payloadHash(approval.payload) !== approval.payloadHash) return refuse('payload_changed', 'The stored payload no longer matches what was approved.');
-  if (approval.kind !== 'send_email') return refuse('no_provider', `Nothing can run ${approval.kind} yet.`);
-  const email = sendEmailPayload(approval);
-  if (!email) return refuse('payload_changed', 'The approved payload is not a complete email.');
-  const message = db().prepare(`SELECT * FROM messages WHERE id = ? AND workspace_id = ? AND direction = 'outbound'`).get(email.messageId, workspaceId) as Row | undefined;
-  if (!message || String(message.to_address) !== email.to || String(message.subject) !== email.subject || String(message.body) !== email.body) {
-    return refuse('payload_changed', 'The draft changed after it was approved; approve the new version instead.');
-  }
-  if (!['draft', 'queued'].includes(String(message.status))) return refuse('not_approved', `The draft is ${String(message.status)} and cannot be sent.`);
-  if (db().prepare('SELECT 1 FROM suppression_list WHERE workspace_id = ? AND address = ?').get(workspaceId, email.to.toLowerCase())) {
-    return refuse('suppressed', `${email.to} is on the suppression list.`);
-  }
-  if (!providers.email) return refuse('no_provider', 'No email provider is configured.');
-  if (sentInLastDay(workspaceId, now) >= compliance.dailyCap) return refuse('cap_reached', `This workspace reached its limit of ${compliance.dailyCap} emails in 24 hours; it will run when there is room.`);
-  const prepared = prepareEmail({ workspaceId, threadId: String(message.thread_id), to: email.to, body: email.body, realDelivery: deliversRealEmail(providers.email) }, compliance);
-  if ('refused' in prepared) return refuse('not_configured', prepared.refused);
-  return { ok: true, provider: providers.email.name, prepared };
+  if (approval.kind === 'send_email') return emailAction(workspaceId, approval, providers, now, compliance);
+  if (approval.kind === 'publish_event') return publishAction(workspaceId, approval, providers);
+  return refuse('no_provider', `Nothing can run ${approval.kind} yet.`);
 }
 
 /**
@@ -62,47 +124,38 @@ function preflight(workspaceId: string, approval: ApprovalRequest, providers: Ex
 export async function executeApproval(workspaceId: string, approvalId: string, options: { providers: ExecutorProviders; now?: () => Date; compliance?: ComplianceConfig }): Promise<ExecuteOutcome> {
   const clock = options.now ?? (() => new Date());
   const compliance = options.compliance ?? complianceFromEnv();
-  const claimed = withTransaction((): ExecuteOutcome | { approval: ApprovalRequest; executionId: string; prepared: PreparedEmail } => {
+  const claimed = withTransaction((): ExecuteOutcome | { approval: ApprovalRequest; executionId: string; action: Action } => {
     const record = db().prepare('SELECT * FROM approval_requests WHERE id = ? AND workspace_id = ?').get(approvalId, workspaceId) as Row | undefined;
     if (!record) throw new WorkspaceNotFound('Approval request was not found in this workspace.');
     const existing = readExecution(workspaceId, approvalId);
     if (existing) return { outcome: 'already_executed', execution: existing };
     const approval = mapApproval(record);
     const now = clock();
-    const check = preflight(workspaceId, approval, options.providers, now, compliance);
-    if (!('ok' in check)) return check;
+    const action = preflight(workspaceId, approval, options.providers, now, compliance);
+    if ('outcome' in action) return action;
     const executionId = `execution_${randomUUID()}`;
     db().prepare(`INSERT INTO executions(id, workspace_id, approval_id, kind, provider, status, simulated, started_at) VALUES(?, ?, ?, ?, ?, 'running', 0, ?)`)
-      .run(executionId, workspaceId, approvalId, approval.kind, check.provider, now.toISOString());
-    db().prepare(`UPDATE messages SET status = 'queued', updated_at = ? WHERE id = ? AND workspace_id = ?`).run(now.toISOString(), (approval.payload as unknown as SendEmailPayload).messageId, workspaceId);
-    return { approval, executionId, prepared: check.prepared };
+      .run(executionId, workspaceId, approvalId, approval.kind, action.provider, now.toISOString());
+    action.claim(now.toISOString());
+    return { approval, executionId, action };
   });
   if ('outcome' in claimed) return claimed;
 
-  const email = claimed.approval.payload as unknown as SendEmailPayload;
-  const provider = options.providers.email!;
-  let result: Awaited<ReturnType<EmailProvider['send']>> | null = null;
+  let result: ActionResult | null = null;
   let error: string | null = null;
-  const { prepared } = claimed;
-  try { result = await provider.send({ ...email, body: prepared.body, from: provider.account, replyTo: prepared.replyTo, headers: prepared.headers }); }
-  catch (failure) { error = failure instanceof Error ? failure.message.slice(0, 500) : 'The provider refused the message.'; }
+  try { result = await claimed.action.perform(); }
+  catch (failure) { error = failure instanceof Error ? failure.message.slice(0, 500) : 'The provider refused the request.'; }
 
   return withTransaction(() => {
     const finished = clock().toISOString();
     if (result) {
-      try {
-        db().prepare(`UPDATE messages SET status = 'sent', from_address = ?, provider = ?, provider_message_id = ?, simulated = ?, sent_at = ?, updated_at = ? WHERE id = ? AND workspace_id = ?`)
-          .run(provider.account, provider.name, result.providerMessageId, result.simulated ? 1 : 0, finished, finished, email.messageId, workspaceId);
-      } catch (failure) {
-        // The address was suppressed while the provider call ran; the provider already accepted it, so record that truthfully.
-        error = failure instanceof Error && /SUPPRESSED_RECIPIENT/.test(failure.message) ? 'Sent, but the recipient was suppressed while sending.' : (failure instanceof Error ? failure.message : 'The message could not be updated.');
-      }
+      const note = claimed.action.succeeded(result, finished);
       db().prepare(`UPDATE executions SET status = 'succeeded', simulated = ?, external_id = ?, external_url = ?, result_json = ?, error = ?, finished_at = ? WHERE id = ?`)
-        .run(result.simulated ? 1 : 0, result.providerMessageId, result.externalUrl ?? null, JSON.stringify({ to: email.to, from: provider.account, replyTo: prepared.replyTo, sentBody: prepared.body, unsubscribeUrl: prepared.unsubscribeUrl }), error, finished, claimed.executionId);
+        .run(result.simulated ? 1 : 0, result.externalId, result.externalUrl, JSON.stringify(result.result), note, finished, claimed.executionId);
       db().prepare(`UPDATE approval_requests SET status = 'executed', updated_at = ? WHERE id = ?`).run(finished, approvalId);
       return { outcome: 'executed', execution: mapExecution(db().prepare('SELECT * FROM executions WHERE id = ?').get(claimed.executionId) as Row) };
     }
-    db().prepare(`UPDATE messages SET status = 'failed', updated_at = ? WHERE id = ? AND workspace_id = ?`).run(finished, email.messageId, workspaceId);
+    claimed.action.failed(finished);
     db().prepare(`UPDATE executions SET status = 'failed', error = ?, finished_at = ? WHERE id = ?`).run(error, finished, claimed.executionId);
     db().prepare(`UPDATE approval_requests SET status = 'failed', updated_at = ? WHERE id = ?`).run(finished, approvalId);
     return { outcome: 'failed', execution: mapExecution(db().prepare('SELECT * FROM executions WHERE id = ?').get(claimed.executionId) as Row) };

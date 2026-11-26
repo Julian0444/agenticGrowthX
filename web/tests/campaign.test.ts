@@ -20,7 +20,7 @@ import {
 const NOW = () => new Date('2026-10-01T12:00:00.000Z');
 
 const facts = (overrides: Partial<ConfirmedFacts> = {}): ConfirmedFacts => ({
-  opportunityId: 'opp', draftVersion: 2, title: 'Builders Dinner', date: '2026-11-20', location: 'Pier 27', coverImageUrl: null,
+  opportunityId: 'opp', draftVersion: 2, title: 'Builders Dinner', date: '2026-11-20', location: 'Pier 27', startTime: null, timezone: null, description: '', coverImageUrl: null,
   unconfirmed: { dates: [], venues: ['The Battery'] }, ...overrides,
 });
 

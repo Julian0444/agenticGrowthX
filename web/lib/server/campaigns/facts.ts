@@ -16,6 +16,11 @@ export interface ConfirmedFacts {
   /** YYYY-MM-DD, only when the user saved it. */
   date: string | null;
   location: string | null;
+  /** HH:MM local time, only when a user-saved date includes it (for example 2026-11-20T18:30). */
+  startTime: string | null;
+  /** IANA time zone, only when the user saved it. */
+  timezone: string | null;
+  description: string;
   coverImageUrl: string | null;
   /** Proposed values that copy must not state as fact. */
   unconfirmed: { dates: string[]; venues: string[] };
@@ -26,6 +31,10 @@ function isoDay(value: string | undefined | null): string | null {
   if (!match) return null;
   const parsed = new Date(`${match[0].slice(0, 10)}T00:00:00Z`);
   return Number.isNaN(parsed.getTime()) ? null : match[0].slice(0, 10);
+}
+
+function validZone(zone: string): boolean {
+  try { new Intl.DateTimeFormat('en-US', { timeZone: zone }); return true; } catch { return false; }
 }
 
 /** The event's facts from its drafts. Null when the opportunity has no draft. */
@@ -39,12 +48,16 @@ export function confirmedFacts(workspaceId: string, opportunityId: string): Conf
   const confirmedDate = date && byUser.some(item => isoDay(item.fields.date) === date) ? date : null;
   const location = latest.fields.location?.trim() || null;
   const confirmedLocation = location && byUser.some(item => item.fields.location?.trim() === location) ? location : null;
+  const time = latest.fields.date?.trim().match(/^\d{4}-\d{2}-\d{2}[T ](\d{2}:\d{2})/)?.[1] ?? null;
+  const startTime = confirmedDate && time && byUser.some(item => item.fields.date?.trim() === latest.fields.date?.trim()) ? time : null;
+  const zone = latest.fields.timezone?.trim() || null;
+  const timezone = zone && validZone(zone) && byUser.some(item => item.fields.timezone?.trim() === zone) ? zone : null;
   const unconfirmedDates = [date && !confirmedDate ? date : null, latest.fields.proposedDetails?.date ?? null].filter((item): item is string => Boolean(item && item.trim()));
   const unconfirmedVenues = [location && !confirmedLocation ? location : null, latest.fields.proposedDetails?.venue ?? null, latest.fields.experience?.venue ?? null]
     .filter((item): item is string => Boolean(item && item.trim().length >= 4 && item.trim() !== confirmedLocation));
   return {
-    opportunityId, draftVersion: latest.version, title: latest.fields.title, date: confirmedDate, location: confirmedLocation,
-    coverImageUrl: latest.fields.coverImageUrl ?? null, unconfirmed: { dates: [...new Set(unconfirmedDates)], venues: [...new Set(unconfirmedVenues)] },
+    opportunityId, draftVersion: latest.version, title: latest.fields.title, date: confirmedDate, location: confirmedLocation, startTime, timezone,
+    description: latest.fields.description ?? '', coverImageUrl: latest.fields.coverImageUrl ?? null, unconfirmed: { dates: [...new Set(unconfirmedDates)], venues: [...new Set(unconfirmedVenues)] },
   };
 }
 

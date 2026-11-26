@@ -447,6 +447,18 @@ export function readWorkspaceSnapshot(workspaceId: string): WorkspaceSnapshot {
   };
 }
 
+/**
+ * Add a timeline event to the run a task belongs to (call inside a
+ * transaction). Used by the executor to report what actually ran.
+ */
+export function recordTaskEvent(workspaceId: string, taskId: string | null, input: Omit<TimelineEventInput, 'runId'>): boolean {
+  if (!taskId) return false;
+  const task = row<{ run_id: string }>(db().prepare('SELECT run_id FROM tasks WHERE id = ? AND workspace_id = ?').get(taskId, workspaceId));
+  if (!task) return false;
+  insertEvent(workspaceId, { ...input, runId: task.run_id });
+  return true;
+}
+
 /** An outbound draft with no open approval request, for requesting one. */
 export function readOutboundForApproval(workspaceId: string, messageId: string): { to: string; subject: string; body: string; scheduledFor: string | null; opportunityId: string | null } | null {
   const record = row<Record<string, unknown>>(db().prepare(`SELECT m.*, t.opportunity_id AS thread_opportunity FROM messages m JOIN outreach_threads t ON t.id = m.thread_id AND t.workspace_id = m.workspace_id

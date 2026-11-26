@@ -3,6 +3,7 @@ import { database as db, transaction as withTransaction } from '@growthx/storage
 import { applyRevision, ApprovalStateError, decideApproval, listApprovals, readApproval, readExecution } from '../approvals/store';
 import { executeApproval, type ExecutorProviders } from './executor';
 import { emailProviderForWorkspace } from './providers/email';
+import { lumaProviderFromEnv } from './providers/luma';
 
 // Request handling shared by the Next.js routes and the Cloudflare worker. A
 // decision is made by a signed-in person; an approved request that is due runs
@@ -10,7 +11,9 @@ import { emailProviderForWorkspace } from './providers/email';
 
 /** The workspace's connected mailbox, else the deployment provider. A misconfiguration means no provider, never a guess. */
 export function providersFor(workspaceId: string): ExecutorProviders {
-  try { return { email: emailProviderForWorkspace(workspaceId) }; } catch { return { email: null }; }
+  let email: ExecutorProviders['email'] = null;
+  try { email = emailProviderForWorkspace(workspaceId); } catch { email = null; }
+  return { email, luma: lumaProviderFromEnv() };
 }
 
 export function listApprovalsForRequest(workspaceId: string, status?: string | null) {
