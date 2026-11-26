@@ -6,6 +6,7 @@ import { brandWorkspaceMigration } from './migrations/002_brand';
 import { usersWorkspaceMigration } from './migrations/003_users';
 import { PROJECTS_MIGRATION_VERSION, projectsWorkspaceMigration } from './migrations/004_projects';
 import { triggersWorkspaceMigration } from './migrations/005_triggers';
+import { discoveryWorkspaceMigration } from './migrations/006_discovery';
 
 let cachedDatabase: { path: string; db: DatabaseSync } | undefined;
 
@@ -50,6 +51,7 @@ export function database(): DatabaseSync {
     }
   }
   database.exec(triggersWorkspaceMigration);
+  database.exec(discoveryWorkspaceMigration);
   cachedDatabase = { path, db: database };
   return database;
 }
