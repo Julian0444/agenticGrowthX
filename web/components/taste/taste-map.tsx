@@ -14,7 +14,7 @@ type Props = { events: TasteOpportunity[]; selectedId?: string; onSelect: (id: s
 export function EventCover({ event, className = '' }: { event: TasteOpportunity; className?: string }) {
   const [failed, setFailed] = useState(false);
   return <div className={`tg-cover ${className}`} style={{ backgroundColor: event.color }}>
-    {failed ? <span className="tg-cover-fallback">{event.shortTitle}</span> : <img src={event.image} alt="" style={{ objectPosition: event.imagePosition }} onError={() => setFailed(true)} />}
+    {failed || !event.image ? <span className="tg-cover-fallback">{event.shortTitle}</span> : <img src={event.image} alt="" style={{ objectPosition: event.imagePosition }} onError={() => setFailed(true)} />}
   </div>;
 }
 
@@ -31,10 +31,10 @@ function PhotoPin({ engine, event, selected, onSelect, offset = [0, 0], clusterC
     const markerElement = markerRef.current?.getElement();
     if (markerElement) markerElement.style.zIndex = selected ? '10' : '2';
   }, [selected]);
-  return createPortal(<button className="tg-photo-pin" data-kind={event.kind} aria-pressed={selected} onClick={() => onSelect(event.id)} aria-label={clusterCount ? `Explore ${clusterCount} opportunities in San Francisco` : `Open ${event.title}. ${event.locationNote}`}>
+  return createPortal(<button className="tg-photo-pin" data-kind={event.kind} data-source={event.source} aria-pressed={selected} onClick={() => onSelect(event.id)} aria-label={clusterCount ? `Explore ${clusterCount} opportunities in San Francisco` : `Open ${event.title}. ${event.locationNote}`}>
     <EventCover event={event} />
     <span className="tg-pin-name">{clusterCount ? 'San Francisco' : event.shortTitle}</span>
-    <span className="tg-pin-corner">{clusterCount ?? ''}</span>
+    <span className="tg-pin-corner">{clusterCount ?? (event.source === 'web' ? '≈' : '')}</span>
   </button>, element);
 }
 

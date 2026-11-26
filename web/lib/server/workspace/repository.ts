@@ -17,6 +17,7 @@ import type {
 } from '@/lib/contracts/agent-workspace';
 import { AGENT_ROLES } from '@/lib/contracts/agent-workspace';
 import type { CompanyBrand, EventDesignBrief } from '@/lib/contracts/company-brand';
+import type { ClaimStatus, DiscoveredEventView } from '@/lib/contracts/discovery';
 import type {
   AdvanceStageInput, CreateProjectInput, ExitCriteriaRegistry, ExitCriterionResult, Playbook, PlaybookKind, Project, ProjectBudget, ProjectState, ProjectStatus, StageTransition,
 } from '@/lib/contracts/project';
@@ -442,7 +443,31 @@ export function readWorkspaceSnapshot(workspaceId: string): WorkspaceSnapshot {
     briefVersion: brief?.version ?? 0,
     opportunities: opportunityRows.map(mapOpportunity), runs: runRows.map(mapRun), tasks: taskRows.map(mapTask),
     events: eventRows.map(mapEvent), drafts: draftRows.map(mapDraft),
+    discoveredEvents: discoveredEventViews(workspaceId),
   };
+}
+
+const MAX_DISCOVERED_IN_SNAPSHOT = 100;
+
+/** Discovered events with their sources and claim agreement, soonest first. Rejected ones are left out. */
+export function discoveredEventViews(workspaceId: string): DiscoveredEventView[] {
+  const records = rows<Record<string, unknown>>(db().prepare(`SELECT * FROM discovered_events WHERE workspace_id = ? AND status <> 'rejected'
+    ORDER BY starts_on IS NULL, starts_on, rowid LIMIT ?`).all(workspaceId, MAX_DISCOVERED_IN_SNAPSHOT));
+  return records.map(record => {
+    const claims = rows<{ field: string; status: ClaimStatus; source_url: string }>(db().prepare('SELECT field, status, source_url FROM claims WHERE workspace_id = ? AND subject_id = ?').all(workspaceId, String(record.id)));
+    const claimCounts: Record<ClaimStatus, number> = { supported: 0, pending: 0, conflicting: 0 };
+    for (const claim of claims) claimCounts[claim.status] += 1;
+    const urls = [...new Set([String(record.url), ...claims.map(claim => String(claim.source_url))])];
+    const text = (key: string) => record[key] == null ? null : String(record[key]);
+    return {
+      id: String(record.id), catalogEditionId: text('catalog_edition_id'), title: String(record.title), startsOn: text('starts_on'), endsOn: text('ends_on'),
+      city: text('city'), country: text('country'), venue: text('venue'), organizer: text('organizer'), url: String(record.url),
+      status: record.status as DiscoveredEventView['status'], firstSeenAt: String(record.first_seen_at), lastVerifiedAt: text('last_verified_at'),
+      createdAt: String(record.created_at), updatedAt: String(record.updated_at),
+      sources: urls.map(url => ({ url, host: new URL(url).hostname })), claimCounts,
+      conflictingFields: [...new Set(claims.filter(claim => claim.status === 'conflicting').map(claim => String(claim.field)))],
+    };
+  });
 }
 
 export function createRun(workspaceId: string, input: CreateRunInput): { run: AgentRun; tasks: AgentTask[] } {

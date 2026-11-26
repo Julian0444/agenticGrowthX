@@ -1,5 +1,7 @@
 // Adapted from GrowthX's map-opportunities boundary. This catalog has published
 // coordinate metadata, not reviewed location claims or a San Francisco boundary.
+import type { DiscoveredEvent } from '../contracts/discovery.ts';
+import { CITY_CENTERS } from '../contracts/event-brief.ts';
 import type { EventSummary } from '../contracts/event-gtm.ts';
 import { evidenceLink } from '../evidence/source-link.ts';
 
@@ -25,6 +27,32 @@ export function eventPoint(event: EventSummary): EventPoint | null {
       ? 'City centroid · approximate area, not an event venue'
       : `Published point · ${precision.replaceAll('_', ' ')} · not independently surveyed`,
   };
+}
+
+export interface DiscoveredPoint {
+  coordinates: [number, number];
+  /** Always true: a discovered event is placed at its city, never at a guessed venue. */
+  approximate: true;
+  precisionLabel: string;
+}
+
+const ONLINE = /\b(online|virtual|remote|livestream|webinar)\b/i;
+
+/** Online events, or ones without a city the map knows, stay in the list only. */
+export function isOnlineDiscoveredEvent(event: Pick<DiscoveredEvent, 'city' | 'venue'>): boolean {
+  return ONLINE.test(event.city ?? '') || ONLINE.test(event.venue ?? '');
+}
+
+/**
+ * Discovered events carry no coordinates. One whose city matches a known city
+ * center is placed there and labeled approximate; anything else gets no point.
+ */
+export function discoveredEventPoint(event: Pick<DiscoveredEvent, 'city' | 'venue'>, centers: Record<string, [number, number]> = CITY_CENTERS): DiscoveredPoint | null {
+  if (!event.city || isOnlineDiscoveredEvent(event)) return null;
+  const city = event.city.split(',')[0].trim().toLowerCase();
+  const match = Object.entries(centers).find(([name]) => name.toLowerCase() === city);
+  if (!match) return null;
+  return { coordinates: [match[1][0], match[1][1]], approximate: true, precisionLabel: `City-level location (${match[0]}) · approximate, not the venue` };
 }
 
 export function groupEventPoints(points: EventPoint[]) {

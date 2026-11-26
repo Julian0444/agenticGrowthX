@@ -89,6 +89,15 @@ export interface DiscoveredEvent {
   updatedAt: string;
 }
 
+/** A discovered event as the workspace shows it: its fields, where they came from, and how well sources agree. */
+export interface DiscoveredEventView extends DiscoveredEvent {
+  /** Every page that stated a field, by host. */
+  sources: Array<{ url: string; host: string }>;
+  claimCounts: Record<ClaimStatus, number>;
+  /** Fields where sources disagree. */
+  conflictingFields: string[];
+}
+
 export interface UpsertDiscoveredEventInput {
   url: string;
   title: string;

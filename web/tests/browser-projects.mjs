@@ -2,7 +2,7 @@
 // and watch it reach Discover. Needs a running server and a stub worker that
 // share one workspace database:
 //
-//   export EVENT_GTM_WORKSPACE_PATH=/tmp/growthx-browser.sqlite AGENT_MODEL_PROVIDER=stub
+//   export EVENT_GTM_WORKSPACE_PATH=/tmp/growthx-browser.sqlite AGENT_MODEL_PROVIDER=stub EVENT_GTM_DEMO_ENABLED=true
 //   pnpm build && pnpm start          # terminal 1
 //   pnpm worker                       # terminal 2, same environment
 //   pnpm test:browser                 # terminal 3

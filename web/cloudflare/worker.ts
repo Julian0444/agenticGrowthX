@@ -128,6 +128,7 @@ export class EventWorkspace extends DurableObject<Env> {
           return Response.json({ mapping, workspace: { ...repository.readWorkspaceSnapshot(id), modelConfigured: Boolean(this.env.BRAINBASE_API_KEY) } });
         }
         if (path === '/api/projects' && method === 'GET') return Response.json({ projects: listProjectSummaries(id) });
+        if (path === '/api/discovered-events' && method === 'GET') return Response.json({ events: repository.discoveredEventViews(id) });
         if (path === '/api/projects' && method === 'POST') return Response.json({ project: createProjectFromRequest(id, body) }, { status: 201 });
         if (/^\/api\/projects\/[^/]+$/.test(path) && method === 'GET') return Response.json({ project: readProjectDetail(id, decodeURIComponent(path.split('/').at(-1)!)) });
         if (path === '/api/runs' && method === 'POST') {

@@ -5,6 +5,8 @@ export type PlanSource = { title: string; url: string; supports: string };
 export type EventDraft = { title: string; description: string; date: string; time: string; venue: string; audience: string; capacity: string };
 export type TasteOpportunity = {
   id: string; kind: OpportunityKind; region: PlanRegion; title: string; shortTitle: string;
+  /** 'web' marks an event Web Scout found: unverified, placed at its city only. */
+  source?: 'web';
   subtitle: string; date: string; dateLabel: string; city: string; venue: string;
   coordinates: [number, number]; locationNote: string; image: string; imageCredit: string;
   imagePosition?: string; color: string; decision: string; priority: 'recommended' | 'alternative' | 'hold';

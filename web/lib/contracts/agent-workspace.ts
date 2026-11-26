@@ -104,6 +104,8 @@ export interface WorkspaceSnapshot {
   tasks: AgentTask[];
   events: AgentTimelineEvent[];
   drafts: EventDraftRecord[];
+  /** Events Web Scout found on the live web; fields are claims with sources, not verified facts. */
+  discoveredEvents?: import('./discovery').DiscoveredEventView[];
 }
 
 export interface StartAgentRunInput {
