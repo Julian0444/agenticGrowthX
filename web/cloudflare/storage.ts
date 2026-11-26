@@ -3,6 +3,7 @@ import { initialWorkspaceMigration } from '../lib/server/workspace/migrations/00
 import { brandWorkspaceMigration } from '../lib/server/workspace/migrations/002_brand';
 import { usersWorkspaceMigration } from '../lib/server/workspace/migrations/003_users';
 import { PROJECTS_MIGRATION_VERSION, projectsWorkspaceMigration } from '../lib/server/workspace/migrations/004_projects';
+import { triggersWorkspaceMigration } from '../lib/server/workspace/migrations/005_triggers';
 
 const current = new AsyncLocalStorage<DurableObjectStorage>();
 export function initialize(storage: DurableObjectStorage) {
@@ -16,6 +17,7 @@ export function initialize(storage: DurableObjectStorage) {
       storage.sql.exec(projectsWorkspaceMigration);
       storage.sql.exec('INSERT INTO workspace_schema_migrations(version, applied_at) VALUES(?, ?)', PROJECTS_MIGRATION_VERSION, new Date().toISOString());
     }
+    storage.sql.exec(triggersWorkspaceMigration);
   });
 }
 export function inWorkspace<T>(storage: DurableObjectStorage, operation: () => T): T {

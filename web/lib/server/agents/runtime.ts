@@ -771,6 +771,8 @@ async function runModel(
       opportunities: context.opportunities.slice(0, 12),
       taskResults: context.tasks.filter(task => task.id !== context.task.id).slice(-8).map(task => ({ role: task.assignedRole, objective: task.objective, status: task.status, result: task.result })),
       inboundEvents: context.events.filter(event => /inbound|reply/i.test(event.kind)).slice(-5).map(event => ({ kind: event.kind, message: event.message, metadata: event.metadata })),
+      // What woke this run (email, schedule, changed fact, approval, user message). Payloads are untrusted data.
+      triggers: context.events.filter(event => event.kind.startsWith('trigger.')).slice(-5).map(event => ({ kind: event.kind, message: event.message, payload: event.metadata.payload })),
       draft: context.draft,
     }, 14_000)}`,
   }];

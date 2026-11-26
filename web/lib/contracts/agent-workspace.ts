@@ -114,6 +114,8 @@ export interface StartAgentRunResult {
 
 export interface InboundReplyInput {
   opportunityId: string;
+  /** Wakes this project when set; older replies have none. */
+  projectId?: string | null;
   messageId: string;
   message: string;
   simulated: true;

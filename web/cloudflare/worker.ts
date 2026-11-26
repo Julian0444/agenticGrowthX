@@ -145,9 +145,10 @@ export class EventWorkspace extends DurableObject<Env> {
         if (path === '/api/inbound/reply' && method === 'POST') {
           if (!this.env.BRAINBASE_API_KEY) return Response.json({ error: 'Connect Brainbase to process this reply.' }, { status: 503 });
           if (body.simulated !== true || typeof body.message !== 'string' || typeof body.opportunityId !== 'string' || typeof body.messageId !== 'string') throw new TypeError('The simulated reply is invalid.');
-          const result = repository.recordInboundReply(id, { opportunityId: body.opportunityId, messageId: body.messageId, message: body.message, simulated: true });
-          await this.ctx.storage.setAlarm(Date.now() + 100);
-          return Response.json(result, { status: 202 });
+          if (body.projectId !== undefined && body.projectId !== null && typeof body.projectId !== 'string') throw new TypeError('The simulated reply is invalid.');
+          const result = repository.recordInboundReply(id, { opportunityId: body.opportunityId, projectId: body.projectId ?? null, messageId: body.messageId, message: body.message, simulated: true });
+          if (result.task) await this.ctx.storage.setAlarm(Date.now() + 100);
+          return Response.json(result, { status: result.task ? 202 : 200 });
         }
         if (path.startsWith('/api/previews/') && method === 'GET') {
           const preview = repository.readEventPreview(id, path.split('/').at(-1)!);

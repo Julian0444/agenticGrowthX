@@ -18,6 +18,7 @@ import type { CompanyBrand, EventDesignBrief } from '@/lib/contracts/company-bra
 import type {
   AdvanceStageInput, CreateProjectInput, ExitCriteriaRegistry, ExitCriterionResult, Playbook, PlaybookKind, Project, ProjectBudget, ProjectState, ProjectStatus, StageTransition,
 } from '@/lib/contracts/project';
+import { TRIGGER_KINDS, type FireTriggerInput, type FireTriggerResult, type TriggerKind, type TriggerOutcome, type TriggerRecord } from '@/lib/contracts/trigger';
 
 // Kept as 'demo-workspace' so existing Durable Object data stays reachable.
 const LOCAL_WORKSPACE_ID = 'demo-workspace';
@@ -756,7 +757,7 @@ export function appendTimelineEvent(workspaceId: string, input: TimelineEventInp
   requireWorkspace(workspaceId); return withTransaction(() => insertEvent(workspaceId, input));
 }
 
-export function recordInboundReply(workspaceId: string, input: InboundReplyInput): { duplicate: boolean; replyId: string; task: AgentTask | null } {
+export function recordInboundReply(workspaceId: string, input: InboundReplyInput): { duplicate: boolean; replyId: string; task: AgentTask | null; ignored?: string } {
   requireWorkspace(workspaceId);
   assertText(input.messageId, 'messageId', 200); assertText(input.message, 'message', 5000);
   if (input.simulated !== true) throw new TypeError('Only explicitly simulated demo replies are supported.');
@@ -764,22 +765,19 @@ export function recordInboundReply(workspaceId: string, input: InboundReplyInput
   return withTransaction(() => {
     const existing = row<{ id: string }>(db().prepare('SELECT id FROM inbound_replies WHERE workspace_id = ? AND message_id = ?').get(workspaceId, input.messageId));
     if (existing) return { duplicate: true, replyId: existing.id, task: null };
-    const brief = row<{ version: number }>(db().prepare('SELECT version FROM brief_versions WHERE workspace_id = ? ORDER BY version DESC LIMIT 1').get(workspaceId));
-    if (!brief) throw new WorkspaceVersionConflict('Save a brief before adding an organizer reply.');
     const replyId = id('reply'); const timestamp = now();
     db().prepare('INSERT INTO inbound_replies(id, workspace_id, opportunity_id, message_id, message, simulated, created_at) VALUES(?, ?, ?, ?, ?, 1, ?)')
       .run(replyId, workspaceId, input.opportunityId, input.messageId, input.message, timestamp);
-    const runId = id('run'); const runKey = `inbound:${input.messageId}`;
-    db().prepare(`INSERT INTO runs(id, workspace_id, status, brief_version, opportunity_id, idempotency_key, created_at, updated_at)
-      VALUES(?, ?, 'queued', ?, ?, ?, ?, ?)`)
-      .run(runId, workspaceId, brief.version, input.opportunityId, runKey, timestamp, timestamp);
-    const task = insertTask(workspaceId, {
-      runId, opportunityId: input.opportunityId, assignedRole: 'partnerships',
+    const fired = applyTrigger(workspaceId, {
+      kind: 'inbound_email', projectId: input.projectId ?? null, opportunityId: input.opportunityId,
+      payload: { replyId, messageId: input.messageId, simulated: true }, dedupeKey: `inbound_email:${input.messageId}`,
+      role: 'partnerships', inputRefs: [`inbound:${replyId}`],
       objective: 'Interpret the simulated organizer reply, separate confirmed terms from unknown terms, and ask the Lead to replan.',
-      inputRefs: [`inbound:${replyId}`, `brief:${brief.version}`], idempotencyKey: `inbound:${input.messageId}`,
-    });
-    insertEvent(workspaceId, { runId, opportunityId: input.opportunityId, role: 'system', kind: 'inbound.simulated', message: 'A simulated organizer reply was received and queued for review.', metadata: { replyId, messageId: input.messageId, message: input.message, simulated: true } });
-    return { duplicate: false, replyId, task };
+      message: 'A simulated organizer reply woke this work.',
+    }, { runKey: `inbound:${input.messageId}`, taskKey: `inbound:${input.messageId}` });
+    if (!fired.task || !fired.trigger.runId) return { duplicate: fired.duplicate, replyId, task: null, ignored: fired.trigger.outcomeDetail ?? undefined };
+    insertEvent(workspaceId, { runId: fired.trigger.runId, opportunityId: input.opportunityId, role: 'system', kind: 'inbound.simulated', message: 'A simulated organizer reply was received and queued for review.', metadata: { replyId, messageId: input.messageId, message: input.message, simulated: true } });
+    return { duplicate: false, replyId, task: fired.task };
   });
 }
 
@@ -1040,5 +1038,114 @@ function applyStageAdvance(workspaceId: string, projectId: string, input: Advanc
 export function listStageTransitions(workspaceId: string, projectId: string): StageTransition[] {
   requireWorkspace(workspaceId);
   readProjectRecord(workspaceId, projectId);
-  return rows<Record<string, unknown>>(db().prepare('SELECT * FROM project_stage_transitions WHERE workspace_id = ? AND project_id = ? ORDER BY created_at, id').all(workspaceId, projectId)).map(mapTransition);
+  return rows<Record<string, unknown>>(db().prepare('SELECT * FROM project_stage_transitions WHERE workspace_id = ? AND project_id = ? ORDER BY created_at, rowid').all(workspaceId, projectId)).map(mapTransition);
+}
+
+// ---------------------------------------------------------------------------
+// Triggers
+// ---------------------------------------------------------------------------
+
+function mapTrigger(record: Record<string, unknown>): TriggerRecord {
+  return {
+    id: String(record.id), kind: record.kind as TriggerKind, projectId: record.project_id == null ? null : String(record.project_id),
+    opportunityId: record.opportunity_id == null ? null : String(record.opportunity_id), payload: parseJson(record.payload_json, {} as Record<string, unknown>),
+    dedupeKey: String(record.dedupe_key), outcome: record.outcome as TriggerOutcome, outcomeDetail: record.outcome_detail == null ? null : String(record.outcome_detail),
+    runId: record.run_id == null ? null : String(record.run_id), taskId: record.task_id == null ? null : String(record.task_id),
+    createdAt: String(record.created_at), processedAt: record.processed_at == null ? null : String(record.processed_at),
+  };
+}
+
+/**
+ * Mark the project's tasks that were waiting on askUser as answered, and close
+ * runs that have nothing else left to do. Called when a user message arrives.
+ */
+function answerWaitingTasks(workspaceId: string, projectId: string, triggerId: string, timestamp: string): number {
+  const waiting = rows<Record<string, unknown>>(db().prepare(`SELECT * FROM tasks WHERE workspace_id = ? AND project_id = ? AND status = 'waiting_input'`).all(workspaceId, projectId)).map(mapTask);
+  for (const task of waiting) {
+    db().prepare(`UPDATE tasks SET status = 'succeeded', updated_at = ? WHERE id = ? AND workspace_id = ?`).run(timestamp, task.id, workspaceId);
+    insertEvent(workspaceId, { runId: task.runId, opportunityId: task.opportunityId, role: 'system', kind: 'user.answered', message: 'The user answered; the team continues from their message.', metadata: { taskId: task.id, triggerId } });
+    const active = row<{ total: number }>(db().prepare(`SELECT COUNT(*) AS total FROM tasks WHERE workspace_id = ? AND run_id = ? AND status IN ('queued', 'running', 'waiting_input', 'waiting_approval')`).get(workspaceId, task.runId));
+    if (!active?.total) db().prepare(`UPDATE runs SET status = 'succeeded', updated_at = ? WHERE id = ? AND workspace_id = ? AND status = 'waiting_input'`).run(timestamp, task.runId, workspaceId);
+  }
+  return waiting.length;
+}
+
+/** fireTrigger without its own transaction, for callers already inside one. */
+function applyTrigger(workspaceId: string, input: FireTriggerInput, keys: { runKey?: string; taskKey?: string } = {}): FireTriggerResult {
+  if (!TRIGGER_KINDS.includes(input.kind)) throw new TypeError('Unknown trigger kind.');
+  assertText(input.dedupeKey, 'dedupeKey', 300); assertText(input.objective, 'objective', 2000); assertText(input.message, 'message', 800);
+  if (!input.payload || typeof input.payload !== 'object' || Array.isArray(input.payload)) throw new TypeError('Trigger payload must be an object.');
+  const payloadJson = JSON.stringify(input.payload);
+  if (payloadJson.length > 8_000) throw new TypeError('Trigger payload is too large.');
+
+  const existing = row<Record<string, unknown>>(db().prepare('SELECT * FROM triggers WHERE workspace_id = ? AND dedupe_key = ?').get(workspaceId, input.dedupeKey));
+  if (existing) {
+    const trigger = mapTrigger(existing);
+    const task = trigger.taskId ? row<Record<string, unknown>>(db().prepare('SELECT * FROM tasks WHERE id = ? AND workspace_id = ?').get(trigger.taskId, workspaceId)) : undefined;
+    return { duplicate: true, trigger, task: task ? mapTask(task) : null };
+  }
+
+  const project = input.projectId ? readProjectRecord(workspaceId, input.projectId) : null;
+  if (input.opportunityId) getOpportunity(workspaceId, input.opportunityId);
+  const triggerId = id('trigger'); const timestamp = now();
+  const insertTrigger = (outcome: TriggerOutcome, detail: string | null, runId: string | null, taskId: string | null) => {
+    db().prepare(`INSERT INTO triggers(id, workspace_id, kind, project_id, opportunity_id, payload_json, dedupe_key, outcome, outcome_detail, run_id, task_id, created_at, processed_at)
+      VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      .run(triggerId, workspaceId, input.kind, project?.id ?? null, input.opportunityId ?? null, payloadJson, input.dedupeKey, outcome, detail, runId, taskId, timestamp, timestamp);
+    return mapTrigger(row<Record<string, unknown>>(db().prepare('SELECT * FROM triggers WHERE id = ?').get(triggerId))!);
+  };
+
+  // A finished or paused project is not woken; the trigger is kept as the log entry.
+  if (project && project.status !== 'active') {
+    return { duplicate: false, trigger: insertTrigger('ignored', `The project is ${project.status}, so no work was started.`, null, null), task: null };
+  }
+
+  const brief = row<{ version: number }>(db().prepare('SELECT version FROM brief_versions WHERE workspace_id = ? ORDER BY version DESC LIMIT 1').get(workspaceId));
+  if (!brief) throw new WorkspaceVersionConflict('Save a brief before the team can respond to this.');
+  let role: WorkspaceAgentRole = input.role ?? 'lead';
+  if (project) {
+    const stage = readPlaybook(project.playbookId).stages.find(item => item.id === project.stage);
+    if (!stage?.allowedRoles.includes(role)) role = 'lead';
+  }
+  if (input.kind === 'user_message' && project) answerWaitingTasks(workspaceId, project.id, triggerId, timestamp);
+
+  const runId = id('run');
+  db().prepare(`INSERT INTO runs(id, workspace_id, status, brief_version, opportunity_id, idempotency_key, created_at, updated_at, project_id) VALUES(?, ?, 'queued', ?, ?, ?, ?, ?, ?)`)
+    .run(runId, workspaceId, brief.version, input.opportunityId ?? null, keys.runKey ?? `trigger:${input.dedupeKey}`, timestamp, timestamp, project?.id ?? null);
+  insertEvent(workspaceId, { runId, opportunityId: input.opportunityId ?? null, role: 'system', kind: `trigger.${input.kind}`, message: input.message, metadata: { triggerId, kind: input.kind, projectId: project?.id ?? null, payload: input.payload } });
+  const task = insertTask(workspaceId, {
+    runId, opportunityId: input.opportunityId ?? null, assignedRole: role, objective: input.objective,
+    inputRefs: [`trigger:${triggerId}`, `brief:${brief.version}`, ...(input.inputRefs ?? [])].slice(0, 40),
+    idempotencyKey: keys.taskKey ?? `trigger:${input.dedupeKey}`,
+  });
+  return { duplicate: false, trigger: insertTrigger('task_created', null, runId, task.id), task };
+}
+
+/**
+ * Wake a project: queue a task in a new run, once per dedupe key. A trigger on
+ * a project that is not active is stored as ignored and starts nothing.
+ */
+export function fireTrigger(workspaceId: string, input: FireTriggerInput): FireTriggerResult {
+  requireWorkspace(workspaceId);
+  return withTransaction(() => applyTrigger(workspaceId, input));
+}
+
+export function listTriggers(workspaceId: string, projectId?: string): TriggerRecord[] {
+  requireWorkspace(workspaceId);
+  const records = projectId
+    ? db().prepare('SELECT * FROM triggers WHERE workspace_id = ? AND project_id = ? ORDER BY created_at, rowid').all(workspaceId, projectId)
+    : db().prepare('SELECT * FROM triggers WHERE workspace_id = ? ORDER BY created_at, rowid').all(workspaceId);
+  return rows<Record<string, unknown>>(records).map(mapTrigger);
+}
+
+/** Set a project's status (pause, resume, complete or cancel). */
+export function setProjectStatus(workspaceId: string, projectId: string, status: ProjectStatus): Project {
+  requireWorkspace(workspaceId);
+  if (!(['active', 'paused', 'completed', 'cancelled'] as ProjectStatus[]).includes(status)) throw new TypeError('Unknown project status.');
+  return withTransaction(() => {
+    const project = readProjectRecord(workspaceId, projectId);
+    if ((project.status === 'completed' || project.status === 'cancelled') && status !== project.status) throw new ProjectStageError(`A ${project.status} project cannot be reopened.`);
+    db().prepare('UPDATE projects SET status = ?, updated_at = ? WHERE id = ? AND workspace_id = ?').run(status, now(), projectId, workspaceId);
+    return readProjectRecord(workspaceId, projectId);
+  });
 }
