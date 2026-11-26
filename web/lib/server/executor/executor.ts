@@ -3,7 +3,8 @@ import { database as db, transaction as withTransaction } from '@growthx/storage
 import type { ApprovalRequest, ExecuteOutcome, SendEmailPayload } from '../../contracts/approval';
 import { mapApproval, mapExecution, payloadHash, readExecution } from '../approvals/store';
 import { WorkspaceNotFound } from '../workspace/repository';
-import type { EmailProvider } from './providers/email';
+import { complianceFromEnv, prepareEmail, sentInLastDay, type ComplianceConfig, type PreparedEmail } from './compliance';
+import { deliversRealEmail, type EmailProvider } from './providers/email';
 
 // The only code that acts on the outside world. It runs an approval request
 // once, and only when: a person approved it, it has not expired, it is due,
@@ -28,7 +29,7 @@ function sendEmailPayload(approval: ApprovalRequest): SendEmailPayload | null {
 }
 
 /** Checks that must all pass before anything runs. Call inside a transaction. */
-function preflight(workspaceId: string, approval: ApprovalRequest, providers: ExecutorProviders, now: Date): ExecuteOutcome | { ok: true; provider: string } {
+function preflight(workspaceId: string, approval: ApprovalRequest, providers: ExecutorProviders, now: Date, compliance: ComplianceConfig): ExecuteOutcome | { ok: true; provider: string; prepared: PreparedEmail } {
   if (approval.status !== 'approved') return refuse('not_approved', `This request is ${approval.status}; only an approved request can run.`);
   if (approval.expiresAt <= now.toISOString()) {
     db().prepare(`UPDATE approval_requests SET status = 'expired', updated_at = ? WHERE id = ?`).run(now.toISOString(), approval.id);
@@ -48,29 +49,33 @@ function preflight(workspaceId: string, approval: ApprovalRequest, providers: Ex
     return refuse('suppressed', `${email.to} is on the suppression list.`);
   }
   if (!providers.email) return refuse('no_provider', 'No email provider is configured.');
-  return { ok: true, provider: providers.email.name };
+  if (sentInLastDay(workspaceId, now) >= compliance.dailyCap) return refuse('cap_reached', `This workspace reached its limit of ${compliance.dailyCap} emails in 24 hours; it will run when there is room.`);
+  const prepared = prepareEmail({ workspaceId, threadId: String(message.thread_id), to: email.to, body: email.body, realDelivery: deliversRealEmail(providers.email) }, compliance);
+  if ('refused' in prepared) return refuse('not_configured', prepared.refused);
+  return { ok: true, provider: providers.email.name, prepared };
 }
 
 /**
  * Run one approved request. Running it again returns the first execution
  * (approval_id is unique in executions), so it can never act twice.
  */
-export async function executeApproval(workspaceId: string, approvalId: string, options: { providers: ExecutorProviders; now?: () => Date }): Promise<ExecuteOutcome> {
+export async function executeApproval(workspaceId: string, approvalId: string, options: { providers: ExecutorProviders; now?: () => Date; compliance?: ComplianceConfig }): Promise<ExecuteOutcome> {
   const clock = options.now ?? (() => new Date());
-  const claimed = withTransaction((): ExecuteOutcome | { approval: ApprovalRequest; executionId: string } => {
+  const compliance = options.compliance ?? complianceFromEnv();
+  const claimed = withTransaction((): ExecuteOutcome | { approval: ApprovalRequest; executionId: string; prepared: PreparedEmail } => {
     const record = db().prepare('SELECT * FROM approval_requests WHERE id = ? AND workspace_id = ?').get(approvalId, workspaceId) as Row | undefined;
     if (!record) throw new WorkspaceNotFound('Approval request was not found in this workspace.');
     const existing = readExecution(workspaceId, approvalId);
     if (existing) return { outcome: 'already_executed', execution: existing };
     const approval = mapApproval(record);
     const now = clock();
-    const check = preflight(workspaceId, approval, options.providers, now);
+    const check = preflight(workspaceId, approval, options.providers, now, compliance);
     if (!('ok' in check)) return check;
     const executionId = `execution_${randomUUID()}`;
     db().prepare(`INSERT INTO executions(id, workspace_id, approval_id, kind, provider, status, simulated, started_at) VALUES(?, ?, ?, ?, ?, 'running', 0, ?)`)
       .run(executionId, workspaceId, approvalId, approval.kind, check.provider, now.toISOString());
     db().prepare(`UPDATE messages SET status = 'queued', updated_at = ? WHERE id = ? AND workspace_id = ?`).run(now.toISOString(), (approval.payload as unknown as SendEmailPayload).messageId, workspaceId);
-    return { approval, executionId };
+    return { approval, executionId, prepared: check.prepared };
   });
   if ('outcome' in claimed) return claimed;
 
@@ -78,7 +83,8 @@ export async function executeApproval(workspaceId: string, approvalId: string, o
   const provider = options.providers.email!;
   let result: Awaited<ReturnType<EmailProvider['send']>> | null = null;
   let error: string | null = null;
-  try { result = await provider.send({ ...email, from: provider.account }); }
+  const { prepared } = claimed;
+  try { result = await provider.send({ ...email, body: prepared.body, from: provider.account, replyTo: prepared.replyTo, headers: prepared.headers }); }
   catch (failure) { error = failure instanceof Error ? failure.message.slice(0, 500) : 'The provider refused the message.'; }
 
   return withTransaction(() => {
@@ -92,7 +98,7 @@ export async function executeApproval(workspaceId: string, approvalId: string, o
         error = failure instanceof Error && /SUPPRESSED_RECIPIENT/.test(failure.message) ? 'Sent, but the recipient was suppressed while sending.' : (failure instanceof Error ? failure.message : 'The message could not be updated.');
       }
       db().prepare(`UPDATE executions SET status = 'succeeded', simulated = ?, external_id = ?, external_url = ?, result_json = ?, error = ?, finished_at = ? WHERE id = ?`)
-        .run(result.simulated ? 1 : 0, result.providerMessageId, result.externalUrl ?? null, JSON.stringify({ to: email.to, from: provider.account }), error, finished, claimed.executionId);
+        .run(result.simulated ? 1 : 0, result.providerMessageId, result.externalUrl ?? null, JSON.stringify({ to: email.to, from: provider.account, replyTo: prepared.replyTo, sentBody: prepared.body, unsubscribeUrl: prepared.unsubscribeUrl }), error, finished, claimed.executionId);
       db().prepare(`UPDATE approval_requests SET status = 'executed', updated_at = ? WHERE id = ?`).run(finished, approvalId);
       return { outcome: 'executed', execution: mapExecution(db().prepare('SELECT * FROM executions WHERE id = ?').get(claimed.executionId) as Row) };
     }
@@ -104,7 +110,7 @@ export async function executeApproval(workspaceId: string, approvalId: string, o
 }
 
 /** Run every approved, due request in a workspace (the scheduler calls this). */
-export async function executeDueApprovals(workspaceId: string, options: { providers: ExecutorProviders; now?: () => Date; limit?: number }): Promise<Array<{ approvalId: string; result: ExecuteOutcome }>> {
+export async function executeDueApprovals(workspaceId: string, options: { providers: ExecutorProviders; now?: () => Date; limit?: number; compliance?: ComplianceConfig }): Promise<Array<{ approvalId: string; result: ExecuteOutcome }>> {
   const clock = options.now ?? (() => new Date());
   const due = db().prepare(`SELECT a.id FROM approval_requests a LEFT JOIN executions e ON e.approval_id = a.id
     WHERE a.workspace_id = ? AND a.status = 'approved' AND e.id IS NULL AND (a.scheduled_for IS NULL OR a.scheduled_for <= ?) ORDER BY a.scheduled_for, a.created_at LIMIT ?`)

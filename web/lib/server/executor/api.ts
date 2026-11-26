@@ -1,14 +1,15 @@
 import type { ApprovalRequest, ExecuteOutcome } from '../../contracts/approval';
 import { ApprovalStateError, decideApproval, listApprovals, readApproval, readExecution } from '../approvals/store';
 import { executeApproval, type ExecutorProviders } from './executor';
-import { emailProviderFromEnv } from './providers/email';
+import { emailProviderForWorkspace } from './providers/email';
 
 // Request handling shared by the Next.js routes and the Cloudflare worker. A
 // decision is made by a signed-in person; an approved request that is due runs
 // right away through the executor, which re-checks everything itself.
 
-export function providersFromEnv(): ExecutorProviders {
-  try { return { email: emailProviderFromEnv() }; } catch { return { email: null }; }
+/** The workspace's connected mailbox, else the deployment provider. A misconfiguration means no provider, never a guess. */
+export function providersFor(workspaceId: string): ExecutorProviders {
+  try { return { email: emailProviderForWorkspace(workspaceId) }; } catch { return { email: null }; }
 }
 
 export function listApprovalsForRequest(workspaceId: string, status?: string | null) {
@@ -17,7 +18,7 @@ export function listApprovalsForRequest(workspaceId: string, status?: string | n
   return approvals.map(approval => ({ ...approval, execution: readExecution(workspaceId, approval.id) }));
 }
 
-export async function decideFromRequest(workspaceId: string, approvalId: string, body: Record<string, unknown>, decidedBy: string, providers: ExecutorProviders = providersFromEnv()): Promise<{ approval: ApprovalRequest; execution: ExecuteOutcome | null }> {
+export async function decideFromRequest(workspaceId: string, approvalId: string, body: Record<string, unknown>, decidedBy: string, providers: ExecutorProviders = providersFor(workspaceId)): Promise<{ approval: ApprovalRequest; execution: ExecuteOutcome | null }> {
   const decision = body.decision;
   if (decision !== 'approved' && decision !== 'rejected') throw new TypeError('Choose approve or reject.');
   const note = typeof body.note === 'string' && body.note.trim() ? body.note.slice(0, 1_000) : null;

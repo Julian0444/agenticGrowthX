@@ -69,7 +69,8 @@ test('an approved request runs once through the provider, and running it again i
   const first = await executeApproval(workspaceId, approval.id, { providers: { email }, now: at(2 * HOUR) });
   assert.equal(first.outcome, 'executed');
   assert.equal(email.sent.length, 1);
-  assert.deepEqual({ to: email.sent[0].to, subject: email.sent[0].subject, body: email.sent[0].body }, { to: message.toAddress, subject: message.subject, body: message.body });
+  assert.deepEqual({ to: email.sent[0].to, subject: email.sent[0].subject }, { to: message.toAddress, subject: message.subject });
+  assert.ok(email.sent[0].body.startsWith(`${message.body}\n\n-- \n`), 'the approved body is sent as approved, followed by the standard footer');
   const sent = readThread(workspaceId, thread.id).messages.find(item => item.id === message.id)!;
   assert.equal(sent.status, 'sent');
   assert.equal(sent.simulated, true, 'the fake provider delivers nothing and says so');
@@ -117,7 +118,7 @@ test('an edit supersedes the request with a new hash that needs its own approval
   assert.equal((await executeApproval(workspaceId, approval.id, { providers: { email }, now: at(HOUR) })).outcome, 'refused', 'the superseded request cannot run');
   decideApproval(workspaceId, revised.id, { decision: 'approved', decidedBy: 'user' }, T0);
   assert.equal((await executeApproval(workspaceId, revised.id, { providers: { email }, now: at(HOUR) })).outcome, 'executed');
-  assert.equal(email.sent[0].body, 'A shorter, edited ask.', 'the edited content is what was sent');
+  assert.ok(email.sent[0].body.startsWith('A shorter, edited ask.\n'), 'the edited content is what was sent');
 });
 
 test('an expired approval is refused, and expiry is swept', async (t) => {
