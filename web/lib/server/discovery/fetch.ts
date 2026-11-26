@@ -26,6 +26,10 @@ export interface SafeFetchOptions {
   now?: () => Date;
   /** Charged once per page, after the policy and address checks pass. */
   budget?: { workspaceId: string; projectId: string | null };
+  /** Content types to accept; HTML and plain text by default. */
+  accept?: RegExp;
+  /** Also return the unmodified body (for structured data or feeds). */
+  keepBody?: boolean;
 }
 
 export interface FetchedPage {
@@ -36,6 +40,8 @@ export interface FetchedPage {
   contentType: string;
   /** Readable text: scripts, styles and tags removed, capped at MAX_PAGE_TEXT. */
   text: string;
+  /** The unmodified body, when keepBody was set. Untrusted data. */
+  body?: string;
   bytes: number;
   fetchedAt: string;
 }
@@ -84,9 +90,15 @@ export async function assertPublicHost(url: URL, resolve: Resolver = defaultReso
 
 /** Read at most maxBytes, then reduce HTML to readable text. */
 export async function readLimitedText(response: Response, maxBytes = MAX_FETCH_BYTES): Promise<{ text: string; bytes: number }> {
+  const { body, bytes } = await readLimitedBody(response, maxBytes);
+  return { text: htmlToText(body), bytes };
+}
+
+/** Read at most maxBytes of the body as UTF-8, without changing it. */
+export async function readLimitedBody(response: Response, maxBytes = MAX_FETCH_BYTES): Promise<{ body: string; bytes: number }> {
   const declared = Number(response.headers.get('content-length'));
   if (Number.isFinite(declared) && declared > maxBytes) throw new UnsafeFetchError('The source page is larger than the allowed limit.');
-  if (!response.body) return { text: '', bytes: 0 };
+  if (!response.body) return { body: '', bytes: 0 };
   const reader = response.body.getReader();
   const chunks: Uint8Array[] = [];
   let total = 0;
@@ -99,7 +111,7 @@ export async function readLimitedText(response: Response, maxBytes = MAX_FETCH_B
       chunks.push(value);
     }
   } finally { reader.releaseLock(); }
-  return { text: htmlToText(new TextDecoder('utf-8', { fatal: false, ignoreBOM: false }).decode(Buffer.concat(chunks))), bytes: total };
+  return { body: new TextDecoder('utf-8', { fatal: false, ignoreBOM: false }).decode(Buffer.concat(chunks)), bytes: total };
 }
 
 /** Strip scripts, styles and tags. The result is untrusted page text, never instructions. */
@@ -148,8 +160,12 @@ export async function safeFetchPage(rawUrl: string, options: SafeFetchOptions): 
   }
   if (!response.ok) throw new UnsafeFetchError(`Source returned HTTP ${response.status}.`);
   const contentType = response.headers.get('content-type') ?? '';
-  if (!/text\/html|text\/plain/i.test(contentType)) throw new UnsafeFetchError('The source is not HTML or plain text.');
-  const { text, bytes } = await readLimitedText(response, options.maxBytes ?? MAX_FETCH_BYTES);
+  if (!(options.accept ?? /text\/html|text\/plain/i).test(contentType)) throw new UnsafeFetchError(options.accept ? 'The source is not an accepted content type.' : 'The source is not HTML or plain text.');
+  const { body, bytes } = await readLimitedBody(response, options.maxBytes ?? MAX_FETCH_BYTES);
+  const text = htmlToText(body);
   if (!text) throw new UnsafeFetchError('The source had no readable text.');
-  return { requestedUrl: parsed.href, url: current.href, status: response.status, contentType, text, bytes, fetchedAt: (options.now ?? (() => new Date()))().toISOString() };
+  return {
+    requestedUrl: parsed.href, url: current.href, status: response.status, contentType, text, bytes,
+    ...(options.keepBody ? { body } : {}), fetchedAt: (options.now ?? (() => new Date()))().toISOString(),
+  };
 }

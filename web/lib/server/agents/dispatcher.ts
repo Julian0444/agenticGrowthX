@@ -1,5 +1,5 @@
 import type { ClaimedTask } from '../workspace/repository';
-import { executeClaimedTask, type AgentRuntimeRepository } from './runtime';
+import { executeClaimedTask, type AgentRuntimeDependencies, type AgentRuntimeRepository } from './runtime';
 import type { AgentModelClient } from './model-client';
 import { getRoleDefinition } from './roles';
 
@@ -8,6 +8,9 @@ export interface AgentDispatcherOptions {
   client?: AgentModelClient;
   fetcher?: typeof fetch;
   now?: () => Date;
+  searchProvider?: AgentRuntimeDependencies['searchProvider'];
+  renderProvider?: AgentRuntimeDependencies['renderProvider'];
+  resolve?: AgentRuntimeDependencies['resolve'];
 }
 
 /** Dispatch exactly the role stored on a leased task; client input cannot pick a role. */
@@ -25,5 +28,8 @@ export async function dispatchClaimedTask(claim: ClaimedTask, options: AgentDisp
     client: options.client,
     fetcher: options.fetcher,
     now: options.now,
+    searchProvider: options.searchProvider,
+    renderProvider: options.renderProvider,
+    resolve: options.resolve,
   });
 }

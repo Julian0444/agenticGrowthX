@@ -20,6 +20,8 @@ export interface RenderedPage {
   requestedUrl: string;
   url: string;
   text: string;
+  /** The rendered HTML. Untrusted data. */
+  html: string;
   provider: RenderProviderName;
   renderedAt: string;
 }
@@ -123,6 +125,6 @@ export async function renderPage(rawUrl: string, options: {
   if (Buffer.byteLength(html) > MAX_RENDER_BYTES) throw new UnsafeFetchError('The rendered page is larger than the allowed limit.');
   const text = htmlToText(html);
   if (!text) throw new UnsafeFetchError('The rendered page had no readable text.');
-  return { requestedUrl: parsed.href, url: final.href, text, provider: options.provider.name, renderedAt: (options.now ?? (() => new Date()))().toISOString() };
+  return { requestedUrl: parsed.href, url: final.href, text, html, provider: options.provider.name, renderedAt: (options.now ?? (() => new Date()))().toISOString() };
 }
 

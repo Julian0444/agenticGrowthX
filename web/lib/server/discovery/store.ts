@@ -4,6 +4,7 @@ import type {
   ClaimRecord, ClaimStatus, ClaimSubjectType, DiscoveredEvent, DiscoveredEventStatus, SaveClaimInput, UpsertDiscoveredEventInput,
 } from '../../contracts/discovery';
 import { WorkspaceNotFound } from '../workspace/repository';
+import { normalizeCity, titleSimilarity } from './dedupe';
 import { SourceRefused, findSource } from './sources';
 
 // Events found on the live web and the claims behind their fields. This is
@@ -149,4 +150,127 @@ export function listClaims(workspaceId: string, subjectType: ClaimSubjectType, s
   requireWorkspace(workspaceId);
   return (db().prepare('SELECT * FROM claims WHERE workspace_id = ? AND subject_type = ? AND subject_id = ? ORDER BY field, observed_at, rowid')
     .all(workspaceId, subjectType, subjectId) as Array<Record<string, unknown>>).map(mapClaim);
+}
+
+// ---------------------------------------------------------------------------
+// Observations from Web Scout
+// ---------------------------------------------------------------------------
+
+/** Extraction field to claim field. Sponsor tiers become one claim each. */
+const CLAIM_FIELDS = ['title', 'startsOn', 'endsOn', 'city', 'country', 'venue', 'organizer', 'audienceSize', 'prospectusUrl', 'contactUrl'] as const;
+const EVENT_COLUMNS: Partial<Record<typeof CLAIM_FIELDS[number], string>> = {
+  title: 'title', startsOn: 'starts_on', endsOn: 'ends_on', city: 'city', country: 'country', venue: 'venue', organizer: 'organizer',
+};
+
+const COUNTRY_ALIASES: Record<string, string> = {
+  us: 'us', usa: 'us', 'united states': 'us', 'united states of america': 'us',
+  uk: 'gb', gb: 'gb', 'united kingdom': 'gb', 'great britain': 'gb',
+};
+
+/** Do two claimed values mean the same thing? Titles, cities and countries are compared loosely. */
+export function sameClaimValue(field: string, a: string, b: string): boolean {
+  if (field === 'title') return titleSimilarity(a, b) === 1;
+  if (field === 'city') return normalizeCity(a) === normalizeCity(b);
+  if (field === 'country') {
+    const norm = (value: string) => { const key = value.trim().toLowerCase().replace(/\./g, ''); return COUNTRY_ALIASES[key] ?? key; };
+    return norm(a) === norm(b);
+  }
+  if (field === 'venue' || field === 'organizer') return a.trim().toLowerCase() === b.trim().toLowerCase();
+  return a === b;
+}
+
+export interface ObservationResult {
+  event: DiscoveredEvent;
+  created: boolean;
+  /** How it was recognized as an existing event, if it was. */
+  matchedBy: 'url' | 'similar_event' | null;
+  claims: ClaimRecord[];
+  /** Fields where sources now disagree. */
+  conflicts: string[];
+}
+
+function insertClaim(workspaceId: string, eventId: string, field: string, value: string, status: ClaimStatus, sourceUrl: string, observedAt: string): ClaimRecord {
+  const claimId = `claim_${randomUUID()}`;
+  db().prepare(`INSERT INTO claims(id, workspace_id, subject_type, subject_id, field, value, status, source_url, observed_at, created_at) VALUES(?, ?, 'discovered_event', ?, ?, ?, ?, ?, ?, ?)`)
+    .run(claimId, workspaceId, eventId, field, value, status, sourceUrl, observedAt, now());
+  return mapClaim(db().prepare('SELECT * FROM claims WHERE id = ?').get(claimId) as Record<string, unknown>);
+}
+
+/**
+ * Commit one page's extraction (call inside a transaction). The event is found
+ * by canonical URL, then by a similar event already in the workspace (same
+ * title, city and nearby date), else created. Every extracted field becomes a
+ * claim citing the page: a second source with the same value makes both
+ * supported; a different value makes both conflicting.
+ */
+export function recordObservation(workspaceId: string, input: {
+  extraction: import('./extract').EventExtraction;
+  observedAt: string;
+  catalogEditionId: string | null;
+  /** The similar event chosen when the task was staged; re-checked here. */
+  similarEventId: string | null;
+}): ObservationResult {
+  requireWorkspace(workspaceId);
+  const { extraction } = input;
+  const sourceUrl = canonicalUrl(extraction.sourceUrl, 'sourceUrl');
+  refuseBlocked(sourceUrl);
+  if (!extraction.title) throw new TypeError('The page has no event title to record.');
+  const observedAt = isoTime(input.observedAt, 'observedAt');
+  const values = {
+    title: extraction.title.value, startsOn: isoDate(extraction.startsOn?.value, 'startsOn'), endsOn: isoDate(extraction.endsOn?.value, 'endsOn'),
+    city: optional(extraction.city?.value, 'city', 120), country: optional(extraction.country?.value, 'country', 120), venue: optional(extraction.venue?.value, 'venue', 300), organizer: optional(extraction.organizer?.value, 'organizer', 300),
+  };
+
+  let record = db().prepare('SELECT * FROM discovered_events WHERE workspace_id = ? AND url = ?').get(workspaceId, sourceUrl) as Record<string, unknown> | undefined;
+  let matchedBy: ObservationResult['matchedBy'] = record ? 'url' : null;
+  if (!record && input.similarEventId) {
+    record = db().prepare(`SELECT * FROM discovered_events WHERE id = ? AND workspace_id = ? AND status <> 'rejected'`).get(input.similarEventId, workspaceId) as Record<string, unknown> | undefined;
+    if (record) matchedBy = 'similar_event';
+  }
+  const timestamp = now();
+  let created = false;
+  if (!record) {
+    const eventId = `disc_${randomUUID()}`;
+    db().prepare(`INSERT INTO discovered_events(id, workspace_id, catalog_edition_id, title, starts_on, ends_on, city, country, venue, organizer, url, status, first_seen_at, last_verified_at, created_at, updated_at)
+      VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'candidate', ?, ?, ?, ?)`)
+      .run(eventId, workspaceId, input.catalogEditionId, values.title, values.startsOn, values.endsOn, values.city, values.country, values.venue, values.organizer, sourceUrl, observedAt, observedAt, timestamp, timestamp);
+    record = db().prepare('SELECT * FROM discovered_events WHERE id = ?').get(eventId) as Record<string, unknown>;
+    created = true;
+  } else {
+    // Fill gaps only; a value already recorded is changed by evidence, not by the latest page.
+    const fills = Object.entries(EVENT_COLUMNS).filter(([field, column]) => record![column!] == null && values[field as keyof typeof values]);
+    const sets = [...fills.map(([, column]) => `${column} = ?`), ...(record.catalog_edition_id == null && input.catalogEditionId ? ['catalog_edition_id = ?'] : [])];
+    const args = [...fills.map(([field]) => values[field as keyof typeof values] as string), ...(record.catalog_edition_id == null && input.catalogEditionId ? [input.catalogEditionId] : [])];
+    db().prepare(`UPDATE discovered_events SET ${sets.length ? `${sets.join(', ')}, ` : ''}last_verified_at = ?, updated_at = ? WHERE id = ?`).run(...args, observedAt, timestamp, String(record.id));
+    record = db().prepare('SELECT * FROM discovered_events WHERE id = ?').get(String(record.id)) as Record<string, unknown>;
+  }
+  const eventId = String(record.id);
+
+  const claims: ClaimRecord[] = [];
+  const conflicts: string[] = [];
+  const observe = (field: string, value: string, status: ClaimStatus, comparable: boolean) => {
+    const prior = (db().prepare('SELECT * FROM claims WHERE workspace_id = ? AND subject_id = ? AND field = ?').all(workspaceId, eventId, field) as Array<Record<string, unknown>>).map(mapClaim);
+    if (prior.some(item => item.sourceUrl === sourceUrl && item.value === value)) return; // Same page, same value: already recorded.
+    let next = status;
+    if (comparable) {
+      const others = prior.filter(item => item.sourceUrl !== sourceUrl || item.value !== value);
+      const disagree = others.filter(item => !sameClaimValue(field, item.value, value));
+      const agree = others.filter(item => sameClaimValue(field, item.value, value) && item.sourceUrl !== sourceUrl);
+      if (disagree.length) {
+        next = 'conflicting';
+        conflicts.push(field);
+        for (const item of disagree) db().prepare(`UPDATE claims SET status = 'conflicting' WHERE id = ?`).run(item.id);
+      } else if (agree.length) {
+        next = 'supported';
+        for (const item of agree) if (item.status === 'pending') db().prepare(`UPDATE claims SET status = 'supported' WHERE id = ?`).run(item.id);
+      }
+    }
+    claims.push(insertClaim(workspaceId, eventId, field, value.slice(0, 2_000), next, sourceUrl, observedAt));
+  };
+  for (const field of CLAIM_FIELDS) {
+    const found = extraction[field];
+    if (found) observe(field, found.value, found.status, true);
+  }
+  for (const tier of extraction.sponsorTiers) observe('sponsorTier', tier.value, tier.status, false);
+  return { event: mapEvent(record), created, matchedBy, claims, conflicts };
 }

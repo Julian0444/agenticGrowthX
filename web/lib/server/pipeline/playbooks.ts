@@ -138,11 +138,26 @@ export const HOST_PLAYBOOK: Playbook = {
   ],
 };
 
-export const PLAYBOOKS: Readonly<Record<PlaybookKind, Playbook>> = { sponsor: SPONSOR_PLAYBOOK, host: HOST_PLAYBOOK };
+/**
+ * Version 2 adds Web Scout (live-web discovery) to Discover and Qualify.
+ * Everything else matches version 1; projects already on v1 keep v1.
+ */
+function withWebScout(playbook: Playbook, id: string): Playbook {
+  return {
+    ...playbook, id, version: 2,
+    stages: playbook.stages.map(item => item.id === 'discover' || item.id === 'qualify' ? { ...item, allowedRoles: [...item.allowedRoles, 'web_scout'] } : item),
+  };
+}
 
-/** Store both playbooks. Safe to call on every start: identical playbooks are a no-op. */
+export const SPONSOR_PLAYBOOK_V2 = withWebScout(SPONSOR_PLAYBOOK, 'sponsor-v2');
+export const HOST_PLAYBOOK_V2 = withWebScout(HOST_PLAYBOOK, 'host-v2');
+
+/** The playbook each new project starts with. */
+export const PLAYBOOKS: Readonly<Record<PlaybookKind, Playbook>> = { sponsor: SPONSOR_PLAYBOOK_V2, host: HOST_PLAYBOOK_V2 };
+
+/** Store every published playbook version. Safe to call on every start: identical playbooks are a no-op. */
 export function ensurePlaybooks(): Playbook[] {
-  return [savePlaybook(SPONSOR_PLAYBOOK), savePlaybook(HOST_PLAYBOOK)];
+  return [SPONSOR_PLAYBOOK, HOST_PLAYBOOK, SPONSOR_PLAYBOOK_V2, HOST_PLAYBOOK_V2].map(savePlaybook);
 }
 
 /** Exit-criteria progress for the project's current stage, for the UI and the Lead. */

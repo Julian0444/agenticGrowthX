@@ -120,7 +120,7 @@ test('the source registry is checked before any network or DNS call', async (t) 
 
 test('Catalog Scout fetches through the shared module, not its own copy', () => {
   const runtime = readFileSync(join(process.cwd(), 'lib', 'server', 'agents', 'runtime.ts'), 'utf8');
-  assert.match(runtime, /import \{ safeFetchPage \} from '\.\.\/discovery\/fetch';/);
+  assert.match(runtime, /import \{ safeFetchPage(?:,[^}]*)? } from '\.\.\/discovery\/fetch';/);
   assert.doesNotMatch(runtime, /function (safeUrl|isPublicAddress|assertPublicHost|readLimited)\b|from '@growthx\/dns'/);
 });
 

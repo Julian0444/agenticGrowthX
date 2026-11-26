@@ -1,6 +1,8 @@
 import type { ResearchBrief } from './event-gtm';
 
-export type WorkspaceAgentRole = 'lead' | 'scout' | 'partnerships' | 'producer';
+/** Every agent role. scout searches the research catalog; web_scout finds events on the live web. */
+export const AGENT_ROLES = ['lead', 'scout', 'web_scout', 'partnerships', 'producer'] as const;
+export type WorkspaceAgentRole = typeof AGENT_ROLES[number];
 
 export type OpportunityState = 'needs_review' | 'planned' | 'active' | 'proposal' | 'historical';
 export type AgentRunStatus = 'queued' | 'running' | 'waiting_input' | 'succeeded' | 'failed';

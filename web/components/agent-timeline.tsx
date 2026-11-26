@@ -8,7 +8,7 @@ type TimelineEntry =
   | { id: string; at: string; type: 'event'; event: AgentTimelineEvent };
 
 export function displayAgentRole(role: WorkspaceAgentRole | 'system' | 'user'): string {
-  return role === 'lead' ? 'Lead + Strategist' : role === 'scout' ? 'Scout' : role === 'partnerships' ? 'Partnerships' : role === 'producer' ? 'Producer' : role === 'user' ? 'You' : 'Workspace';
+  return role === 'lead' ? 'Lead + Strategist' : role === 'scout' ? 'Scout' : role === 'web_scout' ? 'Web Scout' : role === 'partnerships' ? 'Partnerships' : role === 'producer' ? 'Producer' : role === 'user' ? 'You' : 'Workspace';
 }
 
 export function displayAgentStatus(status: string): string {

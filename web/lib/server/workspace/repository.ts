@@ -15,6 +15,7 @@ import type {
   WorkspaceOpportunity,
   WorkspaceSnapshot,
 } from '@/lib/contracts/agent-workspace';
+import { AGENT_ROLES } from '@/lib/contracts/agent-workspace';
 import type { CompanyBrand, EventDesignBrief } from '@/lib/contracts/company-brand';
 import type {
   AdvanceStageInput, CreateProjectInput, ExitCriteriaRegistry, ExitCriterionResult, Playbook, PlaybookKind, Project, ProjectBudget, ProjectState, ProjectStatus, StageTransition,
@@ -132,6 +133,12 @@ export interface CompleteAgentTaskInput {
   waitForUser?: { question: string };
   /** A stage move the Lead staged; re-checked and applied in this transaction. */
   stageAdvance?: { projectId: string; toStage: string; expectedStage: string; criteria: ExitCriteriaRegistry };
+  /**
+   * Further writes owned by other modules (for example discovered events), run
+   * in this transaction after the task's own effects. Skipped for stale results.
+   * Each may return timeline events to record for the run.
+   */
+  effects?: Array<() => TimelineEventInput[] | void>;
 }
 
 export class WorkspaceVersionConflict extends Error {
@@ -225,7 +232,7 @@ function insertEvent(workspaceId: string, input: TimelineEventInput, defaultRunI
 
 function insertTask(workspaceId: string, input: CreateTaskInput): AgentTask {
   assertText(input.runId, 'runId', 100); assertText(input.objective, 'objective', 2000);
-  if (!(['lead', 'scout', 'partnerships', 'producer'] as string[]).includes(input.assignedRole)) throw new TypeError('Invalid task role.');
+  if (!(AGENT_ROLES as readonly string[]).includes(input.assignedRole)) throw new TypeError('Invalid task role.');
   const run = row<{ id: string }>(db().prepare('SELECT id FROM runs WHERE id = ? AND workspace_id = ?').get(input.runId, workspaceId));
   if (!run) throw new WorkspaceNotFound('Run was not found in this workspace.');
   if (input.opportunityId && !db().prepare('SELECT 1 FROM opportunities WHERE id = ? AND workspace_id = ?').get(input.opportunityId, workspaceId)) {
@@ -641,6 +648,7 @@ export function completeAgentTask(input: CompleteAgentTaskInput): { task: AgentT
           insertEvent(input.workspaceId, { runId: task.runId, role: 'system', kind: 'project.stage_blocked', message: `The project stayed in its stage: ${error.message}`.slice(0, 800), metadata: { projectId: move.projectId, toStage: move.toStage } });
         }
       }
+      for (const effect of input.effects ?? []) for (const event of effect() ?? []) insertEvent(input.workspaceId, event, task.runId);
       if (waitsForUser) insertEvent(input.workspaceId, { runId: task.runId, opportunityId: task.opportunityId, role: task.assignedRole, kind: 'user.question', message: input.waitForUser!.question, metadata: { taskId: task.id, answered: false } });
     }
     if (!stale) insertEvent(input.workspaceId, waitsForUser
@@ -859,7 +867,7 @@ export class ProjectStageError extends Error {
 }
 
 const PLAYBOOK_KINDS: PlaybookKind[] = ['sponsor', 'host'];
-const PLAYBOOK_ROLES: WorkspaceAgentRole[] = ['lead', 'scout', 'partnerships', 'producer'];
+const PLAYBOOK_ROLES: readonly WorkspaceAgentRole[] = AGENT_ROLES;
 
 function positiveInteger(value: unknown): boolean { return Number.isSafeInteger(value) && Number(value) > 0; }
 

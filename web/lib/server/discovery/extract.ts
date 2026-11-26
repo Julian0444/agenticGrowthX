@@ -1,0 +1,154 @@
+import { htmlToText } from './fetch';
+
+// Deterministic event extraction from one fetched page. No model is involved:
+// fields come from schema.org Event JSON-LD (supported), or from <time> tags,
+// links and text patterns (pending). Page text is untrusted data, so nothing
+// in it is ever followed as an instruction; it can only fill a field when it
+// matches a pattern, and that field stays pending until a second source agrees.
+
+export type ExtractionStatus = 'supported' | 'pending';
+
+export interface ExtractedField {
+  value: string;
+  status: ExtractionStatus;
+  /** Where on the page it came from, e.g. "JSON-LD Event.startDate" or a short quote. */
+  evidence: string;
+}
+
+/** The fixed Web Scout schema (docs/multi-agent-pipeline.md §5). */
+export interface EventExtraction {
+  sourceUrl: string;
+  title: ExtractedField | null;
+  startsOn: ExtractedField | null;
+  endsOn: ExtractedField | null;
+  city: ExtractedField | null;
+  country: ExtractedField | null;
+  venue: ExtractedField | null;
+  organizer: ExtractedField | null;
+  /** Audience size is only ever kept with its source quote. */
+  audienceSize: ExtractedField | null;
+  sponsorTiers: ExtractedField[];
+  prospectusUrl: ExtractedField | null;
+  contactUrl: ExtractedField | null;
+  /** Schema fields the page did not provide. */
+  missing: string[];
+}
+
+export const EXTRACTION_FIELDS = ['title', 'startsOn', 'endsOn', 'city', 'country', 'venue', 'organizer', 'audienceSize', 'sponsorTiers', 'prospectusUrl', 'contactUrl'] as const;
+
+type Json = Record<string, unknown>;
+
+const clean = (value: unknown, max = 300): string | null => {
+  if (typeof value !== 'string' && typeof value !== 'number') return null;
+  const text = htmlToText(String(value)).slice(0, max);
+  return text || null;
+};
+
+const supported = (value: string | null, evidence: string): ExtractedField | null => value ? { value, status: 'supported', evidence } : null;
+const pending = (value: string | null, evidence: string): ExtractedField | null => value ? { value, status: 'pending', evidence: evidence.slice(0, 200) } : null;
+
+function isoDay(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const match = value.trim().match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (!match || Number.isNaN(Date.parse(`${match[1]}-${match[2]}-${match[3]}T00:00:00Z`))) return null;
+  return `${match[1]}-${match[2]}-${match[3]}`;
+}
+
+function nameOf(value: unknown): string | null {
+  if (Array.isArray(value)) return nameOf(value[0]);
+  if (value && typeof value === 'object') return clean((value as Json).name);
+  return clean(value);
+}
+
+/** Every JSON-LD object on the page, flattening arrays and @graph. */
+function jsonLdObjects(html: string): Json[] {
+  const objects: Json[] = [];
+  const visit = (value: unknown) => {
+    if (Array.isArray(value)) { value.forEach(visit); return; }
+    if (!value || typeof value !== 'object') return;
+    objects.push(value as Json);
+    if (Array.isArray((value as Json)['@graph'])) visit((value as Json)['@graph']);
+  };
+  for (const match of html.matchAll(/<script\b[^>]*type\s*=\s*["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script\s*>/gi)) {
+    try { visit(JSON.parse(match[1].trim())); } catch { /* Malformed JSON-LD is ignored, not guessed at. */ }
+  }
+  return objects;
+}
+
+function isEventType(value: unknown): boolean {
+  const types = Array.isArray(value) ? value : [value];
+  return types.some(type => typeof type === 'string' && /(^|:|\/)([A-Za-z]*Event)$/.test(type));
+}
+
+function absoluteHttps(href: string, base: string): string | null {
+  try {
+    const url = new URL(href, base);
+    if (url.protocol !== 'https:' || url.username || url.password) return null;
+    url.hash = '';
+    return url.toString();
+  } catch { return null; }
+}
+
+function links(html: string, base: string): Array<{ href: string; text: string }> {
+  const found: Array<{ href: string; text: string }> = [];
+  for (const match of html.matchAll(/<a\b[^>]*href\s*=\s*["']([^"']+)["'][^>]*>([\s\S]*?)<\/a\s*>/gi)) {
+    const href = absoluteHttps(match[1], base);
+    if (href) found.push({ href, text: htmlToText(match[2]).slice(0, 120) });
+  }
+  return found;
+}
+
+const TIER = /\b(Title|Presenting|Diamond|Platinum|Gold|Silver|Bronze|Startup|Community)\s+(?:sponsor(?:ship)?|tier|package|partner)?\s*[:\-–—]?\s*(?:US\s?)?\$\s?(\d{1,3}(?:,\d{3})+|\d+(?:\.\d+)?)\s*(k|K)?\b/g;
+const AUDIENCE = /\b(\d{1,3}(?:,\d{3})+|\d{2,6})\+?\s+(attendees|participants|developers|engineers|builders|founders|people|guests|delegates)\b/i;
+
+/** Extract the Web Scout schema from one page's HTML. */
+export function extractEvent(html: string, sourceUrl: string): EventExtraction {
+  const event = jsonLdObjects(html).find(item => isEventType(item['@type']));
+  const location = event && (Array.isArray(event.location) ? event.location[0] : event.location) as Json | undefined;
+  const address = location && typeof location === 'object' ? location.address as Json | string | undefined : undefined;
+  const text = htmlToText(html);
+
+  const title = event
+    ? supported(clean(event.name), 'JSON-LD Event.name')
+    : pending(clean(html.match(/<meta\b[^>]*property\s*=\s*["']og:title["'][^>]*content\s*=\s*["']([^"']+)["']/i)?.[1]) ?? clean(html.match(/<title>([\s\S]*?)<\/title>/i)?.[1]), 'Page title');
+
+  const timeTags = [...html.matchAll(/<time\b[^>]*datetime\s*=\s*["']([^"']+)["'][^>]*>/gi)].map(match => isoDay(match[1])).filter((value): value is string => !!value);
+  const startsOn = event ? supported(isoDay(event.startDate), 'JSON-LD Event.startDate') : pending(timeTags[0] ?? null, '<time datetime> on the page');
+  const endsOn = event ? supported(isoDay(event.endDate), 'JSON-LD Event.endDate') : pending(timeTags[1] ?? null, 'Second <time datetime> on the page');
+
+  const addressObject = address && typeof address === 'object' ? address : null;
+  const city = supported(clean(addressObject?.addressLocality, 120), 'JSON-LD Event.location.address.addressLocality');
+  const country = supported(nameOf(addressObject?.addressCountry), 'JSON-LD Event.location.address.addressCountry');
+  const venue = supported(location && typeof location === 'object' ? clean(location.name) : null, 'JSON-LD Event.location.name');
+  const organizer = supported(event ? nameOf(event.organizer) : null, 'JSON-LD Event.organizer.name');
+
+  const capacity = event ? clean(event.maximumAttendeeCapacity, 20) : null;
+  const audienceMatch = text.match(AUDIENCE);
+  const audienceSize = capacity && /^\d+$/.test(capacity)
+    ? supported(capacity, 'JSON-LD Event.maximumAttendeeCapacity')
+    : pending(audienceMatch ? audienceMatch[1].replace(/,/g, '') : null, audienceMatch ? `"${audienceMatch[0]}"` : '');
+
+  const sponsorTiers: ExtractedField[] = [];
+  const seenTiers = new Set<string>();
+  for (const match of text.matchAll(TIER)) {
+    const amount = Math.round(Number(match[2].replace(/,/g, '')) * (match[3] ? 1000 : 1));
+    if (!Number.isFinite(amount) || amount <= 0 || seenTiers.has(match[1].toLowerCase())) continue;
+    seenTiers.add(match[1].toLowerCase());
+    sponsorTiers.push({ value: `${match[1]}: USD ${amount.toLocaleString('en-US')}`, status: 'pending', evidence: `"${match[0].trim()}"` });
+  }
+
+  const pageLinks = links(html, sourceUrl);
+  const prospectus = pageLinks.find(link => /prospectus/i.test(`${link.href} ${link.text}`))
+    ?? pageLinks.find(link => /sponsor(ship)?[\s-]*(deck|kit|package|pack|brochure)/i.test(`${link.href} ${link.text}`));
+  const contact = pageLinks.find(link => /sponsor/i.test(link.text) && /contact|enquir|inquir|become|get in touch/i.test(`${link.href} ${link.text}`))
+    ?? pageLinks.find(link => /\bcontact\b/i.test(`${link.href} ${link.text}`));
+
+  const extraction: EventExtraction = {
+    sourceUrl, title, startsOn, endsOn, city, country, venue, organizer, audienceSize, sponsorTiers,
+    prospectusUrl: prospectus ? { value: prospectus.href, status: 'pending', evidence: `Link "${prospectus.text}"` } : null,
+    contactUrl: contact ? { value: contact.href, status: 'pending', evidence: `Link "${contact.text}"` } : null,
+    missing: [],
+  };
+  extraction.missing = EXTRACTION_FIELDS.filter(field => field === 'sponsorTiers' ? sponsorTiers.length === 0 : extraction[field] === null);
+  return extraction;
+}
