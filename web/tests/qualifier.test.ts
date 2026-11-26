@@ -99,7 +99,7 @@ test('Qualifier has scoring tools, and version 3 playbooks allow it in Qualify o
   const tools = getRoleDefinition('qualifier').tools.map(tool => tool.name);
   for (const name of ['getEventEvidence', 'readSponsorHistory', 'compareOpportunities', 'scoreFit', 'saveQualification', 'completeTask']) assert.ok(tools.includes(name), name);
   assert.ok(!tools.includes('proposePlan'), 'Qualifier cannot set fit by hand');
-  assert.equal(PLAYBOOKS.sponsor.id, 'sponsor-v3');
+  assert.equal(PLAYBOOKS.sponsor.stages.find(stage => stage.id === 'qualify')?.allowedRoles.includes('qualifier'), true);
   assert.deepEqual(SPONSOR_PLAYBOOK_V3.stages.filter(stage => stage.allowedRoles.includes('qualifier')).map(stage => stage.id), ['qualify']);
 });
 

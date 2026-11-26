@@ -11,6 +11,7 @@ export interface AgentDispatcherOptions {
   searchProvider?: AgentRuntimeDependencies['searchProvider'];
   renderProvider?: AgentRuntimeDependencies['renderProvider'];
   resolve?: AgentRuntimeDependencies['resolve'];
+  enrichmentProvider?: AgentRuntimeDependencies['enrichmentProvider'];
 }
 
 /** Dispatch exactly the role stored on a leased task; client input cannot pick a role. */
@@ -31,5 +32,6 @@ export async function dispatchClaimedTask(claim: ClaimedTask, options: AgentDisp
     searchProvider: options.searchProvider,
     renderProvider: options.renderProvider,
     resolve: options.resolve,
+    enrichmentProvider: options.enrichmentProvider,
   });
 }
