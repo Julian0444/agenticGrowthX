@@ -21,8 +21,9 @@ import { extractEvent, type EventExtraction } from '../discovery/extract';
 import { parseFeed } from '../discovery/feeds';
 import { renderPage, renderProviderFromEnv, type RenderProvider } from '../discovery/render-client';
 import { searchProviderFromEnv, webSearch, type SearchProvider } from '../discovery/search-client';
-import { canonicalUrl, listDiscoveredEvents, recordObservation } from '../discovery/store';
+import { canonicalUrl, listClaims, listDiscoveredEvents, recordObservation } from '../discovery/store';
 import { changedFields, linkProjectEvent, notifyEventChanges } from '../discovery/changes';
+import { FIT_DISCLAIMER, fitEventFromDetail, rankByFit, scoreFit, sponsorTierCosts, type FitEvent, type FitScore } from '../pipeline/scoring';
 
 export interface ClaimedAgentTask {
   workspaceId: string;
@@ -136,6 +137,10 @@ interface StagedState {
   extractions: Map<string, EventExtraction>;
   /** Events to record when the task completes. */
   discoveries: Array<{ extraction: EventExtraction; observedAt: string; catalogEditionId: string | null; similarEventId: string | null }>;
+  /** Fit scores computed in this task, by opportunity ID. */
+  fitScores: Map<string, FitScore>;
+  /** Qualifier decisions; fit is always the computed score. */
+  qualifications: StagedOpportunityUpdate[];
 }
 
 const MAX_CANDIDATES = 3;
@@ -162,7 +167,8 @@ interface TaskLimits {
   scoutPassesUsed: number;
 }
 
-const ROLE_NAMES: Record<WorkspaceAgentRole, string> = { lead: 'Lead', scout: 'Scout', web_scout: 'Web Scout', partnerships: 'Partnerships', producer: 'Producer' };
+const ROLE_NAMES: Record<WorkspaceAgentRole, string> = { lead: 'Lead', scout: 'Scout', web_scout: 'Web Scout', qualifier: 'Qualifier', partnerships: 'Partnerships', producer: 'Producer' };
+const MAX_QUALIFICATIONS = 5;
 const isScoutRole = (role: WorkspaceAgentRole) => role === 'scout' || role === 'web_scout';
 const MAX_WEB_PAGES = 6;
 const MAX_DISCOVERIES = 3;
@@ -194,6 +200,20 @@ function taskLimits(context: ClaimedAgentTask): TaskLimits {
     maxTasks: stage.limits.maxTasks, tasksUsed: inStage.length, maxScoutPasses: stage.limits.maxScoutPasses,
     scoutPassesUsed: inStage.filter(item => isScoutRole(item.assignedRole) && item.status !== 'failed' && item.status !== 'cancelled').length,
   };
+}
+
+/** The deterministic fit of one opportunity. Owned concepts without a catalog event score on what is known. */
+function fitForOpportunity(context: ClaimedAgentTask, opportunity: WorkspaceOpportunity): FitScore {
+  const detail = opportunity.catalogEventId ? getEventDetail(opportunity.catalogEventId) : null;
+  const event: FitEvent = detail ? fitEventFromDetail(detail)
+    : { title: opportunity.title, topics: [], category: null, city: null, country: null, modality: null, startDate: null, endDate: null, costs: [] };
+  // The catalog has no prices; sponsor tiers found on the event's own pages are the known costs.
+  if (opportunity.catalogEventId) {
+    for (const found of listDiscoveredEvents(context.workspaceId).filter(item => item.catalogEditionId === opportunity.catalogEventId)) {
+      event.costs = [...event.costs, ...sponsorTierCosts(listClaims(context.workspaceId, 'discovered_event', found.id))];
+    }
+  }
+  return scoreFit({ event, brief: context.brief, budget: context.project?.project.budget ?? null });
 }
 
 function webBudget(context: ClaimedAgentTask): { workspaceId: string; projectId: string | null } {
@@ -678,6 +698,46 @@ async function toolHandler(
       state.userQuestion = question;
       return { staged: true, waitingForUser: true, note: 'After you finish, this task waits for the user. Do not stage other work.' };
     }
+    case 'readSponsorHistory': {
+      const eventId = String(args.eventId ?? '');
+      if (!isAllowedCandidate(eventId, state, context)) throw new Error('Read sponsor history only for events behind this workspace\'s opportunities.');
+      const detail = getEventDetail(eventId);
+      if (!detail) throw new Error('The event was not found in the research catalog.');
+      const editions = [detail, ...detail.relatedEditions.slice(0, 3).map(edition => getEventDetail(edition.id)).filter((item): item is NonNullable<typeof item> => Boolean(item))];
+      const sponsors = editions.flatMap(edition => edition.roles.map(role => ({
+        edition: edition.id, editionTitle: edition.title, startDate: edition.startDate, organization: role.name, domain: role.domain, role: role.role, level: role.level, status: role.status, sourceUrl: role.source?.url ?? null,
+      }))).slice(0, 40);
+      return { eventId, sponsors, note: 'Catalog sponsor roles from past and current editions. They are history, not current interest, a budget signal or a contact.' };
+    }
+    case 'scoreFit': {
+      if (context.task.assignedRole !== 'qualifier') throw new Error('Only Qualifier computes fit scores.');
+      const opportunity = checkOpportunity(context, args.opportunityId);
+      const fit = fitForOpportunity(context, opportunity);
+      state.fitScores.set(opportunity.id, fit);
+      return { opportunityId: opportunity.id, title: opportunity.title, fit };
+    }
+    case 'compareOpportunities': {
+      if (context.task.assignedRole !== 'qualifier') throw new Error('Only Qualifier compares opportunities.');
+      const scored = rankByFit(context.opportunities.slice(0, 12).map(opportunity => ({ opportunityId: opportunity.id, title: opportunity.title, action: opportunity.action, state: opportunity.state, fit: fitForOpportunity(context, opportunity) })));
+      for (const item of scored) state.fitScores.set(item.opportunityId, item.fit);
+      state.toolEvents.push({ role: 'qualifier', kind: 'qualification.compared', message: `Qualifier ranked ${scored.length} opportunit${scored.length === 1 ? 'y' : 'ies'} by computed fit.`, opportunityId: null, metadata: { ranked: scored.map(item => ({ opportunityId: item.opportunityId, score: item.fit.score })) } });
+      return { ranked: scored.map((item, index) => ({ rank: index + 1, ...item })), disclaimer: FIT_DISCLAIMER };
+    }
+    case 'saveQualification': {
+      if (context.task.assignedRole !== 'qualifier') throw new Error('Only Qualifier saves qualifications.');
+      const opportunity = checkOpportunity(context, args.opportunityId);
+      const fit = state.fitScores.get(opportunity.id);
+      if (!fit) throw new Error('Score this opportunity with scoreFit or compareOpportunities first.');
+      const rationale = String(args.rationale ?? '').trim();
+      if (/\bROI\b|return on investment|guarantee|will generate|expected (?:revenue|pipeline|leads)/i.test(rationale)) throw new Error('Fit is a relative ranking, not ROI or a forecast. Rewrite the reasons without predicting results.');
+      const stateValue = args.state as WorkspaceOpportunity['state'];
+      if (stateValue === 'planned' && fit.score < 60) throw new Error(`A fit of ${fit.score} is below 60; keep this opportunity needs_review.`);
+      const existing = state.qualifications.findIndex(item => item.id === opportunity.id);
+      if (existing < 0 && state.qualifications.length >= MAX_QUALIFICATIONS) throw new Error(`Save at most ${MAX_QUALIFICATIONS} qualifications in one task.`);
+      const update: StagedOpportunityUpdate = { id: opportunity.id, action: args.action as WorkspaceOpportunity['action'], state: stateValue, fit: fit.score, rationale, evidenceIds: opportunity.evidenceIds };
+      if (existing >= 0) state.qualifications[existing] = update; else state.qualifications.push(update);
+      return { staged: true, opportunityId: opportunity.id, fit: fit.score, cost: fit.cost.status, state: stateValue };
+    }
     case 'proposePlan': {
       const opportunity = checkOpportunity(context, args.opportunityId);
       const refs = Array.isArray(args.evidenceIds) ? args.evidenceIds as string[] : [];
@@ -888,6 +948,13 @@ function ensureRoleFollowup(context: ClaimedAgentTask, state: StagedState): void
       objective: 'Review the events Web Scout found on the live web, check which claims are supported or conflicting, and decide what to verify or pursue.',
     });
   }
+  if (context.task.assignedRole === 'qualifier' && state.qualifications.length > 0) {
+    if (state.nextTasks.length >= limits.maxFollowUps) state.nextTasks.pop();
+    state.nextTasks.push({
+      assignedRole: 'lead', opportunityId: null, opportunityCreateIndex: null, inputRefs: [`brief:${context.briefVersion}`],
+      objective: 'Review Qualifier’s ranked opportunities and reasons, check the stage exit criteria, and decide whether to move on to engagement.',
+    });
+  }
   if (context.task.assignedRole === 'scout' && state.toolEvents.some(event => event.kind === 'catalog_search')) {
     if (state.nextTasks.length >= limits.maxFollowUps) state.nextTasks.pop();
     const first = state.opportunityCreates[0];
@@ -976,7 +1043,7 @@ export async function executeClaimedTask(claim: ClaimedTask, dependencies: Agent
   const state: StagedState = {
     candidates: new Map(), catalogSearchResult: null, evidence: new Map(), fetchedSources: new Map(), sourceFetchAttempts: 0, claims: [], opportunityCreates: [],
     opportunityUpdate: null, draftRevision: null, nextTasks: [], outreachDrafts: [], replySummaries: [], toolEvents: [],
-    stageAdvance: null, userQuestion: null, webPages: new Map(), extractions: new Map(), discoveries: [],
+    stageAdvance: null, userQuestion: null, webPages: new Map(), extractions: new Map(), discoveries: [], fitScores: new Map(), qualifications: [],
   };
   try {
     const result = await runModel(context, state, client, fetcher, now);
@@ -1014,6 +1081,7 @@ export async function executeClaimedTask(claim: ClaimedTask, dependencies: Agent
         opportunityId: state.opportunityUpdate.id,
         patch: { action: state.opportunityUpdate.action, state: state.opportunityUpdate.state, fit: state.opportunityUpdate.fit, rationale: state.opportunityUpdate.rationale, evidenceIds: state.opportunityUpdate.evidenceIds },
       } : undefined,
+      opportunityUpdates: state.qualifications.map(item => ({ opportunityId: item.id, patch: { action: item.action, state: item.state, fit: item.fit, rationale: item.rationale } })),
       draftRevision: state.draftRevision ? { ...state.draftRevision, updatedBy: 'producer' } : undefined,
       nextTasks: state.nextTasks.map((task, index) => ({
         assignedRole: task.assignedRole,

@@ -150,8 +150,10 @@ test('Web Scout has its own tools, and version 2 playbooks allow it in Discover 
   for (const name of ['webSearch', 'fetchPage', 'renderPage', 'readFeed', 'extractEvent', 'upsertDiscoveredEvent', 'completeTask']) assert.ok(tools.includes(name), name);
   for (const name of ['proposePlan', 'createTask', 'saveOpportunity', 'searchCatalog', 'draftOutreach']) assert.ok(!tools.includes(name), `web_scout must not have ${name}`);
   for (const role of ['lead', 'scout', 'partnerships', 'producer'] as const) assert.ok(!getRoleDefinition(role).tools.some(item => item.name === 'fetchPage'), `${role} cannot fetch web pages`);
-  assert.equal(PLAYBOOKS.sponsor, SPONSOR_PLAYBOOK_V2);
-  assert.equal(PLAYBOOKS.host, HOST_PLAYBOOK_V2);
+  // Later versions keep Web Scout where version 2 added it.
+  for (const playbook of [SPONSOR_PLAYBOOK_V2, HOST_PLAYBOOK_V2, PLAYBOOKS.sponsor, PLAYBOOKS.host]) {
+    assert.deepEqual(playbook.stages.filter(stage => stage.allowedRoles.includes('web_scout')).map(stage => stage.id), ['discover', 'qualify'], playbook.id);
+  }
   assert.deepEqual(SPONSOR_PLAYBOOK_V2.stages.filter(stage => stage.allowedRoles.includes('web_scout')).map(stage => stage.id), ['discover', 'qualify']);
 });
 

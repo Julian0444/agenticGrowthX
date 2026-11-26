@@ -3,7 +3,8 @@ import type { AgentModelClient, AnthropicContentBlock, AnthropicMessage, Anthrop
 // A deterministic stand-in for a model provider, for local runs and browser
 // tests (AGENT_MODEL_PROVIDER=stub). It does no research and writes no
 // content: as Lead it only moves a project to its next stage when the exit
-// criteria are already met. Every summary says it came from the stub so the
+// criteria are already met; as Qualifier it records the computed fit ranking
+// (planned only at fit 60 or more) with a rationale that says it is the stub. Every summary says it came from the stub so the
 // timeline never presents it as real work.
 
 export const STUB_MODEL = 'stub/deterministic-lead';
@@ -23,10 +24,10 @@ function taskContext(messages: AnthropicMessage[]): { project?: StubProjectView 
   try { return JSON.parse(text.slice(start)) as { project?: StubProjectView | null }; } catch { return {}; }
 }
 
-function toolResults(messages: AnthropicMessage[]): Array<{ tool_use_id?: unknown; is_error?: unknown }> {
+function toolResults(messages: AnthropicMessage[]): Array<{ tool_use_id?: unknown; is_error?: unknown; content?: unknown }> {
   return messages.filter(message => message.role === 'user' && Array.isArray(message.content))
     .flatMap(message => message.content as AnthropicContentBlock[])
-    .filter(block => block.type === 'tool_result') as Array<{ tool_use_id?: unknown; is_error?: unknown }>;
+    .filter(block => block.type === 'tool_result') as Array<{ tool_use_id?: unknown; is_error?: unknown; content?: unknown }>;
 }
 
 function reply(content: AnthropicContentBlock[]): AnthropicResponse {
@@ -44,6 +45,7 @@ export class StubModelClient implements AgentModelClient {
   readonly model = STUB_MODEL;
 
   async createMessage(input: { system: string; messages: AnthropicMessage[]; tools: AnthropicTool[] }): Promise<AnthropicResponse> {
+    if (input.tools.some(tool => tool.name === 'compareOpportunities')) return qualify(input.messages);
     const canAdvance = input.tools.some(tool => tool.name === 'advanceStage');
     const project = taskContext(input.messages).project;
     const attempted = toolResults(input.messages).find(result => result.tool_use_id === 'stub-advance');
@@ -62,6 +64,27 @@ export class StubModelClient implements AgentModelClient {
       ? `Stub model: reviewed the ${project.stage?.name ?? 'current'} stage; its exit criteria are not met yet. No research was done.`
       : 'Stub model: no project to advance. No research was done.');
   }
+}
+
+interface RankedItem { opportunityId: string; title: string; fit: { score: number; cost: { status: string } } }
+
+/** Qualifier: rank with the computed score, then save up to three decisions it supports. */
+function qualify(messages: AnthropicMessage[]): AnthropicResponse {
+  const results = toolResults(messages);
+  const compared = results.find(result => result.tool_use_id === 'stub-compare');
+  if (!compared) return reply([{ type: 'tool_use', id: 'stub-compare', name: 'compareOpportunities', input: {} }]);
+  if (results.some(result => String(result.tool_use_id).startsWith('stub-qualify'))) return complete('Stub model: saved the computed fit ranking. No research or judgment was applied.');
+  let ranked: RankedItem[] = [];
+  try { ranked = (JSON.parse(String(compared.content)) as { ranked?: RankedItem[] }).ranked ?? []; } catch { ranked = []; }
+  const picks = ranked.slice(0, 3);
+  if (!picks.length) return complete('Stub model: there were no opportunities to rank.');
+  return reply(picks.map((item, index) => ({
+    type: 'tool_use' as const, id: `stub-qualify-${index}`, name: 'saveQualification',
+    input: {
+      opportunityId: item.opportunityId, action: item.fit.cost.status === 'over_budget' ? 'attend' : 'sponsor', state: item.fit.score >= 60 ? 'planned' : 'needs_review',
+      rationale: `Stub model: kept the computed fit of ${item.fit.score} (cost ${item.fit.cost.status.replace('_', ' ')}). No research or judgment was applied.`,
+    },
+  })));
 }
 
 export function stubModelEnabled(): boolean {

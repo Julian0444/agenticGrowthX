@@ -126,6 +126,8 @@ export interface CompleteAgentTaskInput {
   events?: TimelineEventInput[];
   opportunityCreates?: CreateOpportunityInput[];
   opportunityUpdate?: { opportunityId: string; patch: OpportunityPatch };
+  /** Several opportunity patches (for example, Qualifier decisions), applied in order. */
+  opportunityUpdates?: Array<{ opportunityId: string; patch: OpportunityPatch }>;
   draftRevision?: DraftRevisionInput;
   nextTasks?: Array<Omit<CreateTaskInput, 'runId'> & { opportunityCreateIndex?: number }>;
   runStatus?: AgentRun['status'];
@@ -614,6 +616,8 @@ export function completeAgentTask(input: CompleteAgentTaskInput): { task: AgentT
       createdOpportunities = (input.opportunityCreates ?? []).map((opportunity) => insertOpportunity(input.workspaceId, opportunity));
       for (const event of input.events ?? []) insertEvent(input.workspaceId, event, task.runId);
       if (input.opportunityUpdate) applyOpportunityPatch(input.workspaceId, input.opportunityUpdate.opportunityId, input.opportunityUpdate.patch);
+      if ((input.opportunityUpdates?.length ?? 0) > 20) throw new TypeError('A task may update at most 20 opportunities.');
+      for (const update of input.opportunityUpdates ?? []) applyOpportunityPatch(input.workspaceId, update.opportunityId, update.patch);
       if (input.draftRevision) {
         try {
           insertDraft(input.workspaceId, input.draftRevision.opportunityId, input.draftRevision.fields, input.draftRevision.updatedBy, input.draftRevision.expectedVersion);

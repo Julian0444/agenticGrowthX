@@ -152,12 +152,23 @@ function withWebScout(playbook: Playbook, id: string): Playbook {
 export const SPONSOR_PLAYBOOK_V2 = withWebScout(SPONSOR_PLAYBOOK, 'sponsor-v2');
 export const HOST_PLAYBOOK_V2 = withWebScout(HOST_PLAYBOOK, 'host-v2');
 
+/** Version 3 adds Qualifier (computed fit and reasons) to Qualify. */
+function withQualifier(playbook: Playbook, id: string): Playbook {
+  return {
+    ...playbook, id, version: 3,
+    stages: playbook.stages.map(item => item.id === 'qualify' ? { ...item, allowedRoles: [...item.allowedRoles, 'qualifier'] } : item),
+  };
+}
+
+export const SPONSOR_PLAYBOOK_V3 = withQualifier(SPONSOR_PLAYBOOK_V2, 'sponsor-v3');
+export const HOST_PLAYBOOK_V3 = withQualifier(HOST_PLAYBOOK_V2, 'host-v3');
+
 /** The playbook each new project starts with. */
-export const PLAYBOOKS: Readonly<Record<PlaybookKind, Playbook>> = { sponsor: SPONSOR_PLAYBOOK_V2, host: HOST_PLAYBOOK_V2 };
+export const PLAYBOOKS: Readonly<Record<PlaybookKind, Playbook>> = { sponsor: SPONSOR_PLAYBOOK_V3, host: HOST_PLAYBOOK_V3 };
 
 /** Store every published playbook version. Safe to call on every start: identical playbooks are a no-op. */
 export function ensurePlaybooks(): Playbook[] {
-  return [SPONSOR_PLAYBOOK, HOST_PLAYBOOK, SPONSOR_PLAYBOOK_V2, HOST_PLAYBOOK_V2].map(savePlaybook);
+  return [SPONSOR_PLAYBOOK, HOST_PLAYBOOK, SPONSOR_PLAYBOOK_V2, HOST_PLAYBOOK_V2, SPONSOR_PLAYBOOK_V3, HOST_PLAYBOOK_V3].map(savePlaybook);
 }
 
 /** Exit-criteria progress for the project's current stage, for the UI and the Lead. */
