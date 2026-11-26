@@ -86,14 +86,19 @@ export function claimChangedTrigger(input: ClaimChangedInput): FireTriggerInput 
 
 /** A human decided an approval request. Approval alone does not mean anything was sent. */
 export function fireApprovalDecided(workspaceId: string, input: { projectId: string; approvalId: string; decision: 'approved' | 'rejected' | 'expired' }): FireTriggerResult {
+  return fireTrigger(workspaceId, approvalDecidedTrigger(input));
+}
+
+/** The approval_decided trigger, for callers that fire it inside their own transaction. */
+export function approvalDecidedTrigger(input: { projectId: string; approvalId: string; decision: 'approved' | 'rejected' | 'expired' }): FireTriggerInput {
   const approvalId = text(input.approvalId, 'approvalId', 120);
   if (!['approved', 'rejected', 'expired'].includes(input.decision)) throw new TypeError('decision must be approved, rejected or expired.');
-  return fireTrigger(workspaceId, {
+  return {
     kind: 'approval_decided', projectId: input.projectId, payload: { approvalId, decision: input.decision },
     dedupeKey: `approval_decided:${approvalId}`,
     objective: `An approval request was ${input.decision}. Continue the project accordingly; an approval is not a confirmation that anything was sent or published.`,
     message: `An approval request was ${input.decision}.`,
-  });
+  };
 }
 
 /** The user wrote to the team, often answering an askUser question. Waiting tasks resume. */

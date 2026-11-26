@@ -3,6 +3,7 @@ import { initialize, inWorkspace } from './storage';
 import * as repository from '../lib/server/workspace/repository';
 import { brainbaseClientForClaim, generateCoverAndPreview, runNextTask, type CoverGenerator } from '../lib/server/pipeline/task-host';
 import { runDueSchedules } from '../lib/server/discovery/scheduler';
+import { ApprovalStateError, decideFromRequest, listApprovalsForRequest } from '../lib/server/executor/api';
 import { createProjectFromRequest, listProjectSummaries, readProjectDetail } from '../lib/server/pipeline/project-api';
 import { extractCompanyBrand, groundEventDesign, refreshCompanyBrand } from '../lib/server/taste/client';
 import { TASTE_OPPORTUNITIES } from '../lib/demo/taste-labs';
@@ -129,6 +130,12 @@ export class EventWorkspace extends DurableObject<Env> {
         }
         if (path === '/api/projects' && method === 'GET') return Response.json({ projects: listProjectSummaries(id) });
         if (path === '/api/discovered-events' && method === 'GET') return Response.json({ events: repository.discoveredEventViews(id) });
+        if (path === '/api/approvals' && method === 'GET') return Response.json({ approvals: listApprovalsForRequest(id, new URL(request.url).searchParams.get('status')) });
+        const decision = path.match(/^\/api\/approvals\/([A-Za-z0-9_-]{1,80})\/decision$/);
+        if (decision && method === 'POST') {
+          try { return Response.json(await decideFromRequest(id, decision[1], body, 'demo_session:cloudflare')); }
+          catch (error) { if (error instanceof ApprovalStateError) return Response.json({ error: error.message }, { status: 409 }); throw error; }
+        }
         if (path === '/api/projects' && method === 'POST') return Response.json({ project: createProjectFromRequest(id, body) }, { status: 201 });
         if (/^\/api\/projects\/[^/]+$/.test(path) && method === 'GET') return Response.json({ project: readProjectDetail(id, decodeURIComponent(path.split('/').at(-1)!)) });
         if (path === '/api/runs' && method === 'POST') {

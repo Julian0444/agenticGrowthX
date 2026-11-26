@@ -8,6 +8,7 @@ import { discoveryWorkspaceMigration } from '../lib/server/workspace/migrations/
 import { toolBudgetsWorkspaceMigration } from '../lib/server/workspace/migrations/007_tool_budgets';
 import { freshnessWorkspaceMigration } from '../lib/server/workspace/migrations/008_freshness';
 import { outreachWorkspaceMigration } from '../lib/server/workspace/migrations/009_outreach';
+import { approvalsWorkspaceMigration } from '../lib/server/workspace/migrations/010_approvals';
 
 const current = new AsyncLocalStorage<DurableObjectStorage>();
 export function initialize(storage: DurableObjectStorage) {
@@ -26,6 +27,7 @@ export function initialize(storage: DurableObjectStorage) {
     storage.sql.exec(toolBudgetsWorkspaceMigration);
     storage.sql.exec(freshnessWorkspaceMigration);
     storage.sql.exec(outreachWorkspaceMigration);
+    storage.sql.exec(approvalsWorkspaceMigration);
   });
 }
 export function inWorkspace<T>(storage: DurableObjectStorage, operation: () => T): T {

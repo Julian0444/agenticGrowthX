@@ -10,6 +10,7 @@ import { discoveryWorkspaceMigration } from './migrations/006_discovery';
 import { toolBudgetsWorkspaceMigration } from './migrations/007_tool_budgets';
 import { freshnessWorkspaceMigration } from './migrations/008_freshness';
 import { outreachWorkspaceMigration } from './migrations/009_outreach';
+import { approvalsWorkspaceMigration } from './migrations/010_approvals';
 
 let cachedDatabase: { path: string; db: DatabaseSync } | undefined;
 
@@ -58,6 +59,7 @@ export function database(): DatabaseSync {
   database.exec(toolBudgetsWorkspaceMigration);
   database.exec(freshnessWorkspaceMigration);
   database.exec(outreachWorkspaceMigration);
+  database.exec(approvalsWorkspaceMigration);
   cachedDatabase = { path, db: database };
   return database;
 }
