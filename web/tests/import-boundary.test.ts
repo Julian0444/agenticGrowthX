@@ -10,6 +10,7 @@ import test from 'node:test';
 const ROOT = process.cwd();
 const AGENTS = join(ROOT, 'lib', 'server', 'agents');
 const EXECUTOR = join(ROOT, 'lib', 'server', 'executor');
+const CONNECTORS = join(ROOT, 'lib', 'server', 'analytics', 'connectors');
 const EXTENSIONS = ['.ts', '.tsx', '/index.ts'];
 
 function files(directory: string): string[] {
@@ -44,9 +45,9 @@ function reachable(start: string[]): Map<string, string> {
   return parent;
 }
 
-test('nothing reachable from agents/ imports the executor or its providers', () => {
+test('nothing reachable from agents/ imports the executor, its providers or the metric connectors', () => {
   const graph = reachable(files(AGENTS));
-  const leaks = [...graph.keys()].filter(file => file.startsWith(EXECUTOR));
+  const leaks = [...graph.keys()].filter(file => file.startsWith(EXECUTOR) || file.startsWith(CONNECTORS));
   const chain = (file: string) => { const steps = [file]; while (graph.get(steps[0])) steps.unshift(graph.get(steps[0])!); return steps.map(step => relative(ROOT, step)).join(' → '); };
   assert.deepEqual(leaks.map(chain), []);
   assert.ok(graph.size > 20, 'the import graph was actually walked');
@@ -61,7 +62,7 @@ test('the boundary check catches a direct import', () => {
 });
 
 test('provider credentials are read only under executor/providers', () => {
-  const offenders = files(join(ROOT, 'lib')).filter(file => !file.startsWith(join(EXECUTOR, 'providers')))
-    .filter(file => /process\.env\.(RESEND|POSTMARK|SMTP|GMAIL|GOOGLE_OAUTH|MS_GRAPH|LUMA|LINKEDIN|X_API|STRIPE)_/i.test(readFileSync(file, 'utf8')));
+  const offenders = files(join(ROOT, 'lib')).filter(file => !file.startsWith(join(EXECUTOR, 'providers')) && !file.startsWith(CONNECTORS))
+    .filter(file => /process\.env\.(RESEND|POSTMARK|SMTP|GMAIL|GOOGLE_OAUTH|MS_GRAPH|LUMA|LINKEDIN|X_API|STRIPE|HUBSPOT)_/i.test(readFileSync(file, 'utf8')));
   assert.deepEqual(offenders.map(file => relative(ROOT, file)), []);
 });

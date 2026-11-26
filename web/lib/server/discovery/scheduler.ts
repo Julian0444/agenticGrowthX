@@ -13,6 +13,8 @@ import type { ExecuteOutcome } from '../../contracts/approval';
 import { expireApprovals } from '../approvals/store';
 import { providersFor } from '../executor/api';
 import { executeDueApprovals, type ExecutorProviders } from '../executor/executor';
+import { connectorsFromEnv, type MetricConnectors } from '../analytics/connectors';
+import { ingestWorkspaceMetrics } from '../analytics/ingest';
 
 // Scheduled discovery and freshness. Two kinds of work come due:
 //  - a discovery sweep per active project whose stage allows Web Scout: a
@@ -36,6 +38,8 @@ export interface ScheduleOptions {
   maxChecks?: number;
   /** Providers for due approved actions; defaults to the workspace's configured ones. */
   providers?: ExecutorProviders;
+  /** Read-only outcome connectors (Luma guests, HubSpot); defaults to the configured ones. */
+  connectors?: MetricConnectors;
 }
 
 export type FreshnessOutcome = 'verified' | 'changed' | 'no_event' | 'refused' | 'failed';
@@ -53,6 +57,8 @@ export interface ScheduleResult {
   checks: FreshnessCheck[];
   /** Approved actions that came due and ran (or were refused) in this tick. */
   executions: Array<{ approvalId: string; result: ExecuteOutcome }>;
+  /** New metric rows ingested in this tick. */
+  metricsAdded: number;
   /** When the next sweep, check or scheduled action is due; null when nothing is scheduled. */
   nextDueAt: string | null;
 }
@@ -248,7 +254,8 @@ export async function runDueSchedules(workspaceId: string, options: ScheduleOpti
   // Approved, due actions run once each; pending ones past their expiry are expired.
   expireApprovals(workspaceId, clock());
   const executions = await executeDueApprovals(workspaceId, { providers: options.providers ?? providersFor(workspaceId), now: clock });
-  return { sweeps, checks, executions, nextDueAt: nextDueAt(workspaceId, clock()) };
+  const metrics = await ingestWorkspaceMetrics(workspaceId, options.connectors ?? connectorsFromEnv(), clock());
+  return { sweeps, checks, executions, metricsAdded: metrics.added, nextDueAt: nextDueAt(workspaceId, clock()) };
 }
 
 /** Every workspace in this database (the local worker; a Durable Object holds one). */

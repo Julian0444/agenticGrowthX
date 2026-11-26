@@ -31,6 +31,7 @@ import { classifyReply, statedInReply, type ReplyLabel } from '../outreach/repli
 import { insertApprovalRequest } from '../approvals/store';
 import { buildCalendar, CAMPAIGN_CHANNELS, confirmedFacts, copyProblems, type CalendarSlot, type CampaignChannel, type ConfirmedFacts } from '../campaigns/facts';
 import { buildLumaPayload, type LumaEventPayload } from '../campaigns/luma-payload';
+import { tagLinksInText, utmFor } from '../analytics/adapters/utm';
 import { attachApproval, listCampaigns, upsertAsset, upsertCampaign, type CampaignAssetContent } from '../campaigns/store';
 import type { SaveContactInput } from '../../contracts/outreach';
 import { FIT_DISCLAIMER, fitEventFromDetail, rankByFit, scoreFit, sponsorTierCosts, type FitEvent, type FitScore } from '../pipeline/scoring';
@@ -308,6 +309,9 @@ function campaignEffects(context: ClaimedAgentTask, state: StagedState, stagedAt
     }];
     let requested = 0;
     for (const asset of state.campaignAssets.values()) {
+      // Every link in the copy carries UTM tags, so what is approved is exactly what goes out.
+      const utm = utmFor({ campaignId: campaign.id, campaignName: campaign.name, channel: asset.slot.channel, purpose: asset.slot.purpose });
+      asset.content = { ...asset.content, body: tagLinksInText(asset.content.body, utm), cta: tagLinksInText(asset.content.cta, utm) };
       const saved = upsertAsset(context.workspaceId, campaign.id, { slot: asset.slot, content: asset.content, creativeUrl: asset.creativeUrl, scheduledFor: asset.scheduledFor });
       if (!asset.approve) continue;
       const approval = insertApprovalRequest(context.workspaceId, {

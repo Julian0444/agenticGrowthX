@@ -1,5 +1,7 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { database as db, transaction as withTransaction } from '@growthx/storage';
+import { metricFromEmailEvent } from '../analytics/adapters/sources';
+import { recordEmailEvent } from '../analytics/ingest';
 import { receiveReply, suppressAndWithdraw, type ReceiveReplyResult } from './inbox';
 import { threadFromReplyAddress, tokenSecret } from './tokens';
 
@@ -73,6 +75,7 @@ export function normalizeInbound(payload: unknown): InboundEmail {
 export type InboundOutcome =
   | { outcome: 'recorded'; workspaceId: string; result: ReceiveReplyResult }
   | { outcome: 'suppressed'; workspaceId: string; addresses: string[] }
+  | { outcome: 'metric'; recorded: boolean }
   | { outcome: 'ignored'; reason: string };
 
 function registrable(addressValue: string): string {
@@ -81,6 +84,8 @@ function registrable(addressValue: string): string {
 
 /** Handle one verified webhook event. Returns what happened; nothing is guessed. */
 export function handleInboundEmail(payload: unknown, delivery: { webhookId: string; now?: Date; env?: Record<string, string | undefined> }): InboundOutcome {
+  const engagement = metricFromEmailEvent(payload, delivery.webhookId);
+  if (engagement) return { outcome: 'metric', recorded: withTransaction(() => recordEmailEvent(engagement)) > 0 };
   const email = normalizeInbound(payload);
   const secret = tokenSecret(delivery.env ?? process.env);
   if (email.event === 'bounced' || email.event === 'complained') {

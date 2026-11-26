@@ -138,7 +138,7 @@ test('a host project campaign gets a dated calendar, and copy with an unconfirme
   const run = await runCampaign(workspaceId, project.id, 'confirmed', [
     [toolCall('ctx', 'readCampaignContext', {})],
     [toolCall('plan', 'planCampaign', { opportunityId: opportunity.id, name: 'Builders Dinner launch', channels: ['email', 'linkedin', 'x'] })],
-    [toolCall('ok', 'draftAsset', { slot: 'linkedin:announce', title: 'Builders Dinner · Nov 20', subject: null, body: 'We are hosting 40 people shipping AI agents for dinner on November 20 at Pier 27. Talks, then dinner.', cta: 'Request an invite' })],
+    [toolCall('ok', 'draftAsset', { slot: 'linkedin:announce', title: 'Builders Dinner · Nov 20', subject: null, body: 'We are hosting 40 people shipping AI agents for dinner on November 20 at Pier 27. Talks, then dinner. Details: https://acme.example/dinner.', cta: 'Request an invite' })],
     [toolCall('wrong-date', 'draftAsset', { slot: 'email:reminder', title: 'Two weeks to go', subject: 'Builders Dinner is Nov 22', body: 'Doors open Nov 22 for the Builders Dinner. Request an invite today.', cta: 'Request an invite' })],
     [toolCall('wrong-venue', 'draftAsset', { slot: 'x:announce', title: 'Builders Dinner', subject: null, body: 'Builders Dinner at The Battery on Nov 20. Come build with us.', cta: 'Request an invite' })],
     [toolCall('fixed', 'draftAsset', { slot: 'email:reminder', title: 'Two weeks to go', subject: 'Builders Dinner · two weeks to go', body: 'Two weeks until the Builders Dinner on Nov 20 at Pier 27. A few seats remain for people shipping agents.', cta: 'Request an invite' })],
@@ -164,6 +164,9 @@ test('a host project campaign gets a dated calendar, and copy with an unconfirme
     ['linkedin:announce', 'pending_approval', '2026-10-23'], ['email:reminder', 'pending_approval', '2026-11-06'],
   ]);
   assert.equal(campaign.assets[0].creativeUrl, '/api/covers/abc123', 'the event cover is reused');
+  assert.match(campaign.assets[0].content.body, /https:\/\/acme\.example\/dinner\?utm_source=linkedin&utm_medium=social&utm_campaign=builders-dinner-launch-[0-9a-f]{6}&utm_content=announce\./, 'links carry UTM tags');
+  const announceApproval = listApprovals(workspaceId, { projectId: project.id }).find(item => item.summary.startsWith('Announcement'))!;
+  assert.equal(announceApproval.payload.body, campaign.assets[0].content.body, 'the approved copy is the tagged copy');
   const approvals = listApprovals(workspaceId, { projectId: project.id });
   assert.equal(approvals.length, 2);
   assert.ok(approvals.every(item => item.kind === 'post_social' && item.status === 'pending' && /copy-ready, you post it/.test(item.account)));
