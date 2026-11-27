@@ -52,6 +52,8 @@ test('translates Anthropic-shaped turns to chat completions and back', () => {
   ]);
   assert.deepEqual(back.usage, { input_tokens: 120, output_tokens: 30 });
   assert.equal(fromChatResponse({ choices: [{ finish_reason: 'length', message: { content: 'cut' } }] }, 'm').stop_reason, 'max_tokens');
+  assert.throws(() => fromChatResponse({ choices: [{ finish_reason: 'length', message: { content: null, tool_calls: [{ id: 'x', type: 'function', function: { name: 'saveDraft', arguments: '{"title":"Bui' } }] } }] }, 'm'),
+    (error: unknown) => error instanceof AgentModelRequestError && !error.retryable && /OPENROUTER_MAX_TOKENS/.test(error.message), 'a truncated tool call is an error, not an empty call');
 });
 
 test('sends a tool-calling request to OpenRouter without attribution headers', async () => {
@@ -65,6 +67,7 @@ test('sends a tool-calling request to OpenRouter without attribution headers', a
   assert.equal(request.body.model, 'anthropic/claude-opus-5-5');
   assert.deepEqual(request.body.tools, [{ type: 'function', function: { name: 'completeTask', description: 'Finish.', parameters: { type: 'object', properties: {} } } }]);
   assert.equal(request.body.tool_choice, 'auto');
+  assert.equal((request.body as unknown as { max_tokens: number }).max_tokens, 8_000, 'room for reasoning models to think and still answer');
   assert.deepEqual(request.body.provider, { require_parameters: true }, 'only providers that support tools are used');
 });
 

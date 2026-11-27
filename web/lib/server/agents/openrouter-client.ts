@@ -33,8 +33,11 @@ export type ChatMessage =
   | { role: 'tool'; tool_call_id: string; content: string };
 
 const DEFAULT_TIMEOUT_MS = 120_000;
-const DEFAULT_MAX_TOKENS = 1_400;
-const MAX_MAX_TOKENS = 2_400;
+// Reasoning models (Claude 5, GPT-5 and others) count their thinking against
+// max_tokens on OpenRouter, so the cap is well above the direct Anthropic one.
+// Only tokens actually generated are billed. OPENROUTER_MAX_TOKENS overrides it.
+const DEFAULT_MAX_TOKENS = 8_000;
+const MAX_MAX_TOKENS = 32_000;
 
 function bounded(value: number | undefined, fallback: number, max: number): number {
   if (!Number.isFinite(value)) return fallback;
@@ -108,6 +111,11 @@ export function fromChatResponse(payload: unknown, model: string): AnthropicResp
     content.push({ type: 'tool_use', id: String(call.id), name: String(call.function?.name ?? ''), input });
   }
   const finish = typeof choice.finish_reason === 'string' ? choice.finish_reason : null;
+  // A reply cut off at the output limit carries a partial tool call; running it with
+  // empty input would only make the model repeat the same oversized answer.
+  if (finish === 'length' && Array.isArray(choice.message.tool_calls) && choice.message.tool_calls.length) {
+    throw new AgentModelRequestError('OpenRouter stopped the reply at the output limit before the tool call was complete. Raise OPENROUTER_MAX_TOKENS.', 200, false);
+  }
   const hasCalls = content.some(block => block.type === 'tool_use');
   return {
     id: typeof root.id === 'string' ? root.id : 'openrouter', type: 'message', role: 'assistant',
@@ -134,7 +142,7 @@ export class OpenRouterModelClient {
     this.model = model.trim();
     this.fetcher = options.fetcher ?? fetch;
     this.timeoutMs = bounded(options.timeoutMs, DEFAULT_TIMEOUT_MS, DEFAULT_TIMEOUT_MS);
-    this.maxTokens = bounded(options.maxTokens, DEFAULT_MAX_TOKENS, MAX_MAX_TOKENS);
+    this.maxTokens = bounded(options.maxTokens ?? (Number(process.env.OPENROUTER_MAX_TOKENS) || undefined), DEFAULT_MAX_TOKENS, MAX_MAX_TOKENS);
   }
 
   async createMessage(input: {
