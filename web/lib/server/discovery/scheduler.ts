@@ -203,7 +203,9 @@ function sweepCandidates(workspaceId: string, now: Date): SweepCandidate[] {
     if (!stage?.allowedRoles.includes('web_scout') || !state.brief) continue;
     const queries = buildDiscoveryQueries(state.brief, project, now);
     if (!queries.length) continue;
-    const base = lastSweepAt(workspaceId, project.id) ?? project.createdAt;
+    // A project with no sweep yet is due at once; later sweeps follow the interval.
+    const last = lastSweepAt(workspaceId, project.id);
+    const base = last ?? new Date(Date.parse(project.createdAt) - SWEEP_INTERVAL_DAYS * DAY_MS).toISOString();
     candidates.push({ project, brief: state.brief, queries, dueAt: new Date(Date.parse(base) + SWEEP_INTERVAL_DAYS * DAY_MS) });
   }
   return candidates;

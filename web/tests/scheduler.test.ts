@@ -113,10 +113,9 @@ test('a sweep queues Web Scout once per interval for active projects whose stage
   const created = Date.parse(discovering.createdAt);
   const day = (n: number) => new Date(created + n * DAY + 60_000);
 
-  assert.equal(runDueSweeps(workspaceId, day(1)).length, 0, 'not due a day after creation');
-  assert.equal(nextDueAt(workspaceId, day(1)), new Date(created + SWEEP_INTERVAL_DAYS * DAY).toISOString());
-
-  const fired = runDueSweeps(workspaceId, day(7));
+  // A new project searches straight away instead of waiting a week for its first sweep.
+  assert.equal(nextDueAt(workspaceId, day(0)), day(0).toISOString(), 'the first sweep is due at once');
+  const fired = runDueSweeps(workspaceId, day(0));
   assert.equal(fired.length, 1, 'only the active v2 project in Discover');
   assert.equal(fired[0].trigger.projectId, discovering.id);
   assert.equal(fired[0].trigger.kind, 'schedule');
@@ -125,9 +124,10 @@ test('a sweep queues Web Scout once per interval for active projects whose stage
   assert.match(fired[0].task!.objective, /sponsorship prospectus/);
   assert.deepEqual((fired[0].trigger.payload as { queries: string[] }).queries.length, 3);
 
-  assert.equal(runDueSweeps(workspaceId, day(7)).length, 0, 'the same tick does not fire twice');
-  assert.equal(runDueSweeps(workspaceId, day(13)).length, 0, 'not due again within the interval');
-  const second = runDueSweeps(workspaceId, day(14));
+  assert.equal(runDueSweeps(workspaceId, day(0)).length, 0, 'the same tick does not fire twice');
+  assert.equal(runDueSweeps(workspaceId, day(6)).length, 0, 'not due again within the interval');
+  assert.equal(nextDueAt(workspaceId, day(1)), new Date(Date.parse(day(0).toISOString()) + SWEEP_INTERVAL_DAYS * DAY).toISOString());
+  const second = runDueSweeps(workspaceId, day(7));
   assert.equal(second.length, 1, 'due again a week after the last sweep');
   assert.equal(second[0].duplicate, false);
   assert.equal(listTriggers(workspaceId, discovering.id).filter(item => item.kind === 'schedule').length, 2);
