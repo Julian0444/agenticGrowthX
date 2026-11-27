@@ -7,6 +7,7 @@ import type { EventSummary, ResearchBrief, SearchFilters } from '../../contracts
 import { getEventDetail, searchEvents } from '@growthx/catalog';
 import type { ClaimedTask, CompleteAgentTaskInput, TimelineEventInput } from '../workspace/repository';
 import { AgentModelRequestError, AgentTaskYield, AnthropicModelClient, type AnthropicContentBlock, type AnthropicMessage, type AnthropicTool, type AgentModelClient } from './model-client';
+import { OpenRouterModelClient, openRouterEnabled } from './openrouter-client';
 import { getRoleDefinition } from './roles';
 import * as workspaceRepository from '../workspace/repository';
 import { groundEventDesign } from '../taste/client';
@@ -1507,7 +1508,7 @@ export async function executeClaimedTask(claim: ClaimedTask, dependencies: Agent
     project: claim.projectId ? store.readProjectState(claim.workspaceId, claim.projectId) : null,
     web: webTools(dependencies, claim.assignedRole),
   };
-  const client = dependencies.client ?? new AnthropicModelClient();
+  const client = dependencies.client ?? (openRouterEnabled() ? new OpenRouterModelClient() : new AnthropicModelClient());
   const fetcher = dependencies.fetcher ?? fetch;
   const now = dependencies.now ?? (() => new Date());
   const role = context.task.assignedRole;
