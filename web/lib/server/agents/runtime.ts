@@ -182,7 +182,7 @@ const MAX_CANDIDATES = 3;
 const MAX_SAVED_OPPORTUNITIES = 3;
 // Producer builds the full experience; Scout inspects up to three candidates.
 // Lead and Partnerships retain lower role-specific limits.
-const MAX_TOOL_CALLS = 16;
+const MAX_TOOL_CALLS = 20;
 // A three-candidate Scout run can need up to ten serial model turns (search,
 // inspect/save each candidate, stage the Lead follow-up, and finalize).
 const MAX_MODEL_ROUNDS = 12;
@@ -1341,12 +1341,19 @@ async function runModel(
     if (!toolUses.length || response.stop_reason !== 'tool_use') {
       throw new Error('The model ended without calling completeTask; no agent result was persisted.');
     }
-    totalCalls += toolUses.length;
-    if (totalCalls > maxCalls) throw new Error(`The role reached its limit of ${maxCalls} tool calls.`);
+    // Once the budget is spent the agent gets one more turn to finish with what it has,
+    // so staged work is saved instead of discarded.
+    if (totalCalls >= maxCalls) throw new Error(`The role reached its limit of ${maxCalls} tool calls.`);
+    const allowed = maxCalls - totalCalls;
+    totalCalls += Math.min(toolUses.length, allowed);
     messages.push({ role: 'assistant', content: response.content });
     const results: AnthropicContentBlock[] = [];
-    for (const call of toolUses) {
+    for (const [index, call] of toolUses.entries()) {
       const schema = schemaByName.get(call.name);
+      if (index >= allowed && call.name !== 'completeTask') {
+        results.push({ type: 'tool_result', tool_use_id: call.id, is_error: true, content: 'Not run: the tool budget for this task is used up.' });
+        continue;
+      }
       if (call.name === 'completeTask') {
         results.push({ type: 'tool_result', tool_use_id: call.id, is_error: true, content: 'Call completeTask in a separate response after reviewing the other tool results.' });
         continue;
@@ -1367,6 +1374,9 @@ async function runModel(
         results.push({ type: 'tool_result', tool_use_id: call.id, is_error: true, content: (error instanceof Error ? error.message : 'Tool failed.').slice(0, 600) });
       }
     }
+    const left = maxCalls - totalCalls;
+    if (left <= 0) results.push({ type: 'text', text: 'Your tool budget for this task is used up. Call completeTask now, on its own, with what you have staged and what still needs doing.' });
+    else if (left <= 3) results.push({ type: 'text', text: `${left} tool call${left === 1 ? '' : 's'} left in this task. Plan to finish with completeTask.` });
     messages.push({ role: 'user', content: results });
   }
   throw new Error(`The role reached its limit of ${MAX_MODEL_ROUNDS} model rounds without completing the task.`);

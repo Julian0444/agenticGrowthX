@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { database } from '@growthx/storage';
-import { runAllDueSchedules } from '../lib/server/discovery/scheduler';
+import { runAllDueSchedules, sweepProjectNow } from '../lib/server/discovery/scheduler';
 import { recordMetrics } from '../lib/server/analytics/metrics';
 import { receiveReply } from '../lib/server/outreach/inbox';
 import { appendTimelineEvent, createRun } from '../lib/server/workspace/repository';
@@ -13,6 +13,7 @@ import { appendTimelineEvent, createRun } from '../lib/server/workspace/reposito
 // Run from web/ with the same .env.local as the server and worker:
 //   pnpm demo projects
 //   pnpm demo schedules
+//   pnpm demo sweep <projectId>       (search the web for this project now)
 //   pnpm demo reply pricing            (pricing | interested | decline | out_of_office | unsubscribe)
 //   pnpm demo metrics <projectId>
 //   pnpm demo learn <projectId>
@@ -57,6 +58,11 @@ async function schedules(): Promise<void> {
     const result = item.result!;
     console.log(`${item.workspaceId}: ${JSON.stringify(result, (key, value) => key === 'event' ? undefined : value)}`);
   }
+}
+
+function sweep(projectId: string): void {
+  const result = sweepProjectNow(workspaceOfProject(projectId), projectId, new Date());
+  console.log(result ? 'Web Scout is queued to search the web for this project. Keep the worker running.' : 'This project is not in a stage where Web Scout can search, or it has no brief.');
 }
 
 function reply(kind: string): void {
@@ -104,10 +110,11 @@ async function main(): Promise<void> {
   const [command, argument] = process.argv.slice(2);
   if (command === 'projects') projects();
   else if (command === 'schedules') await schedules();
+  else if (command === 'sweep' && argument) sweep(argument);
   else if (command === 'reply') reply(argument ?? 'pricing');
   else if (command === 'metrics' && argument) metrics(argument);
   else if (command === 'learn' && argument) learn(argument);
-  else console.log('Usage: pnpm demo projects | schedules | reply <pricing|interested|decline|out_of_office|unsubscribe> | metrics <projectId> | learn <projectId>');
+  else console.log('Usage: pnpm demo projects | schedules | sweep <projectId> | reply <pricing|interested|decline|out_of_office|unsubscribe> | metrics <projectId> | learn <projectId>');
 }
 
 main().catch(error => {

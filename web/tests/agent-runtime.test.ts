@@ -122,10 +122,24 @@ test('dispatcher returns an error tool result for unauthorized tools and rejects
 test('dispatcher caps model tool calls and records a non-retryable limit failure', async () => {
   const failures: Array<{ error: string; retryable?: boolean }> = [];
   const tooMany = Array.from({ length: 11 }, (_, index) => toolUse(`read-${index}`, 'readBrief', {}));
-  const client = scriptedClient([response(tooMany)]);
+  // The agent ignores the warning and keeps calling tools after its budget is spent.
+  const client = scriptedClient([response(tooMany), response([toolUse('again', 'readBrief', {})])]);
   await assert.rejects(dispatchClaimedTask(claim('lead'), { repository: repositoryStub({ failures }), client }), /limit of 10 tool calls/);
   assert.equal(failures.length, 1);
   assert.equal(failures[0].retryable, false);
+});
+
+test('an agent that reaches its tool budget gets one turn to finish, so its work is saved', async () => {
+  const captures = { completed: [] as unknown[] };
+  const requests: Array<{ messages: AnthropicMessage[]; tools: unknown[] }> = [];
+  const tooMany = Array.from({ length: 11 }, (_, index) => toolUse(`read-${index}`, 'readBrief', {}));
+  const client = scriptedClient([response(tooMany), response([toolUse('done', 'completeTask', finalInput)])], requests);
+  await dispatchClaimedTask(claim('lead'), { repository: repositoryStub(captures), client });
+  assert.equal(captures.completed.length, 1, 'the task completes instead of failing');
+  const blocks = requests[1].messages.at(-1)!.content as Array<{ type: string; tool_use_id?: string; is_error?: boolean; content?: string; text?: string }>;
+  assert.equal(blocks.filter(block => block.type === 'tool_result' && !block.is_error).length, 10, 'calls within the budget run');
+  assert.match(String(blocks.find(block => block.tool_use_id === 'read-10')?.content), /budget for this task is used up/);
+  assert.ok(blocks.some(block => block.type === 'text' && /Call completeTask now/.test(block.text ?? '')));
 });
 
 test('dispatcher grants one bounded correction when a final result violates its schema', async () => {

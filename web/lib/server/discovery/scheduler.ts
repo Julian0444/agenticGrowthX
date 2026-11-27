@@ -211,21 +211,27 @@ function sweepCandidates(workspaceId: string, now: Date): SweepCandidate[] {
   return candidates;
 }
 
+function queueSweep(workspaceId: string, { project, brief, queries }: SweepCandidate, now: Date, dedupeKey: string): FireTriggerResult {
+  const window = brief.from || brief.to ? ` between ${clean(brief.from, 20) || 'now'} and ${clean(brief.to, 20) || 'later'}` : '';
+  return fireTrigger(workspaceId, {
+    kind: 'schedule', projectId: project.id, role: 'web_scout',
+    payload: { scheduleId: 'discovery_sweep', dueAt: now.toISOString(), queries },
+    dedupeKey,
+    objective: `Scheduled discovery sweep for the project "${clean(project.goal, 300)}". Search the live web with these queries: ${queries.map((query, index) => `${index + 1}) ${query}`).join(' ')}. Results are leads, not facts: fetch, extract and stage only real upcoming events${window}, skip events already found, and report what still needs verification.`,
+    message: 'A scheduled discovery sweep queued Web Scout to look for new events.',
+  });
+}
+
 /** Queue a Web Scout sweep for every project that is due. The same project and day fire once. */
 export function runDueSweeps(workspaceId: string, now: Date): FireTriggerResult[] {
-  const results: FireTriggerResult[] = [];
-  for (const { project, brief, queries, dueAt } of sweepCandidates(workspaceId, now)) {
-    if (dueAt.getTime() > now.getTime()) continue;
-    const window = brief.from || brief.to ? ` between ${clean(brief.from, 20) || 'now'} and ${clean(brief.to, 20) || 'later'}` : '';
-    results.push(fireTrigger(workspaceId, {
-      kind: 'schedule', projectId: project.id, role: 'web_scout',
-      payload: { scheduleId: 'discovery_sweep', dueAt: now.toISOString(), queries },
-      dedupeKey: `discovery_sweep:${project.id}:${day(now)}`,
-      objective: `Scheduled discovery sweep for the project "${clean(project.goal, 300)}". Search the live web with these queries: ${queries.map((query, index) => `${index + 1}) ${query}`).join(' ')}. Results are leads, not facts: fetch, extract and stage only real upcoming events${window}, skip events already found, and report what still needs verification.`,
-      message: 'A scheduled discovery sweep queued Web Scout to look for new events.',
-    }));
-  }
-  return results;
+  return sweepCandidates(workspaceId, now).filter(item => item.dueAt.getTime() <= now.getTime())
+    .map(item => queueSweep(workspaceId, item, now, `discovery_sweep:${item.project.id}:${day(now)}`));
+}
+
+/** Queue a sweep for one project now, regardless of the interval (for a user or demo request). */
+export function sweepProjectNow(workspaceId: string, projectId: string, now: Date): FireTriggerResult | null {
+  const candidate = sweepCandidates(workspaceId, now).find(item => item.project.id === projectId);
+  return candidate ? queueSweep(workspaceId, candidate, now, `discovery_sweep:${projectId}:now:${now.toISOString()}`) : null;
 }
 
 // ---------------------------------------------------------------------------
