@@ -190,7 +190,15 @@ export function TasteWorkspace({ preparedDemo = false }: { preparedDemo?: boolea
     } catch { setSiteError('Enter your company website.'); }
   }
   async function openPlan(nextBrief = brief) {
-    if (starting.current || team.running) { setView('plan'); return; }
+    if (starting.current) { setView('plan'); return; }
+    if (team.running) {
+      // The team is mid-run: save the new brief for its next task, but do not start a second run.
+      try { localStorage.setItem(BRIEF_KEY, JSON.stringify(nextBrief)); } catch { /* Server persists the brief. */ }
+      setHasBrief(true); setView('plan');
+      try { await team.saveBrief(nextBrief); setAnswer('Your brief is saved. The team uses it from its next task.'); }
+      catch (error) { setAnswer(error instanceof Error ? error.message : 'Your brief could not be saved.'); }
+      return;
+    }
     starting.current = true; setPreparing(true);
     try { localStorage.setItem(BRIEF_KEY, JSON.stringify(nextBrief)); } catch { /* Server persists the brief. */ }
     setHasBrief(true); setView('plan'); setAnswer('');
