@@ -1,0 +1,3 @@
+- [Milestone workflow](growthx-milestone-workflow.md) — run milestones back to back without approval stops; stacked local branch + one commit each; final per-milestone summary with undone/challenges
+- [Demo login unverified](demo-login-unverified.md) — Cloudflare demo email login is ungated by user choice; flag before real clients/M3.5
+- [Pipeline status](pipeline-status.md) — M0.1–M5.2 done + live-test fixes on m5.3-openrouter; all pushed as GrowthX-Ayeman; open items need real accounts
