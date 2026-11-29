@@ -116,11 +116,18 @@ export async function readLimitedBody(response: Response, maxBytes = MAX_FETCH_B
 }
 
 /** Strip scripts, styles and tags. The result is untrusted page text, never instructions. */
+/** A numeric character reference as text; control characters and invalid code points become a space. */
+function safeCodePoint(code: number): string {
+  return Number.isInteger(code) && code >= 32 && code <= 0x10ffff && !(code >= 0xd800 && code <= 0xdfff) ? String.fromCodePoint(code) : ' ';
+}
+
 export function htmlToText(html: string): string {
   return html.replace(/<script\b[^>]*>[\s\S]*?<\/script\s*>/gi, ' ')
     .replace(/<style\b[^>]*>[\s\S]*?<\/style\s*>/gi, ' ')
     .replace(/<[^>]+>/g, ' ').replace(/&nbsp;/gi, ' ').replace(/&amp;/gi, '&')
-    .replace(/&quot;/gi, '"').replace(/&#39;/gi, "'").replace(/\s+/g, ' ').trim().slice(0, MAX_PAGE_TEXT);
+    .replace(/&quot;/gi, '"').replace(/&#39;/gi, "'")
+    .replace(/&#x([0-9a-f]{1,6});/gi, (_, hex: string) => safeCodePoint(parseInt(hex, 16))).replace(/&#(\d{1,7});/g, (_, dec: string) => safeCodePoint(Number(dec)))
+    .replace(/&lt;/gi, '<').replace(/&gt;/gi, '>').replace(/&rsquo;|&lsquo;/gi, "'").replace(/&rdquo;|&ldquo;/gi, '"').replace(/&ndash;/gi, '–').replace(/&mdash;/gi, '—').replace(/\s+/g, ' ').trim().slice(0, MAX_PAGE_TEXT);
 }
 
 async function request(fetcher: typeof fetch, url: URL, timeoutMs: number): Promise<Response> {

@@ -16,6 +16,7 @@ const view = (overrides: Partial<DiscoveredEventView>): DiscoveredEventView => (
   id: 'disc_1', catalogEditionId: null, title: 'AI Infra Summit 2027', startsOn: '2027-02-10', endsOn: '2027-02-11', city: 'San Francisco', country: 'US', venue: 'Moscone West',
   organizer: null, url: 'https://aiinfra.example.org/2027', status: 'candidate', firstSeenAt: '2026-09-28T12:00:00.000Z', lastVerifiedAt: null,
   createdAt: '2026-09-28T12:00:00.000Z', updatedAt: '2026-09-28T12:00:00.000Z',
+  details: { description: null, imageUrl: null, price: null, attendanceMode: null, registrationUrl: null, topics: null, audienceSize: null, sponsorTiers: [] },
   sources: [{ url: 'https://aiinfra.example.org/2027', host: 'aiinfra.example.org' }], claimCounts: { supported: 0, pending: 8, conflicting: 0 }, conflictingFields: [], ...overrides,
 });
 

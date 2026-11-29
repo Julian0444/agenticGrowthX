@@ -30,6 +30,16 @@ export interface EventExtraction {
   sponsorTiers: ExtractedField[];
   prospectusUrl: ExtractedField | null;
   contactUrl: ExtractedField | null;
+  /** Descriptive details for people reviewing the event; never used to fill the core fields. */
+  description: ExtractedField | null;
+  imageUrl: ExtractedField | null;
+  /** The lowest ticket price stated, e.g. "USD 99", or "Free". */
+  price: ExtractedField | null;
+  /** "in person", "online" or "hybrid". */
+  attendanceMode: ExtractedField | null;
+  registrationUrl: ExtractedField | null;
+  /** Comma-separated topics the page declares (JSON-LD keywords or the keywords meta tag). */
+  topics: ExtractedField | null;
   /** Schema fields the page did not provide. */
   missing: string[];
 }
@@ -96,6 +106,53 @@ function links(html: string, base: string): Array<{ href: string; text: string }
     if (href) found.push({ href, text: htmlToText(match[2]).slice(0, 120) });
   }
   return found;
+}
+
+/** A meta tag's content by property or name, in either attribute order. */
+function metaContent(html: string, key: string): string | null {
+  const name = key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return html.match(new RegExp(`<meta\\b[^>]*(?:property|name)\\s*=\\s*["']${name}["'][^>]*content\\s*=\\s*["']([^"']*)["']`, 'i'))?.[1]
+    ?? html.match(new RegExp(`<meta\\b[^>]*content\\s*=\\s*["']([^"']*)["'][^>]*(?:property|name)\\s*=\\s*["']${name}["']`, 'i'))?.[1] ?? null;
+}
+
+const asList = (value: unknown): unknown[] => (Array.isArray(value) ? value : value == null ? [] : [value]);
+const ATTENDANCE: Array<[RegExp, string]> = [[/mixed/i, 'hybrid'], [/online/i, 'online'], [/offline/i, 'in person']];
+const TICKET_PRICE = /\b(?:tickets?|passes?|registration|admission|early[- ]bird)\b[^.$€£\n]{0,40}?(?:from\s+|starting at\s+)?(US\$|\$|€|£)\s?(\d{1,3}(?:,\d{3})*|\d+)(?:\.\d{2})?/i;
+const CURRENCY: Record<string, string> = { '$': 'USD', 'US$': 'USD', '€': 'EUR', '£': 'GBP' };
+
+/** Details reviewers need beyond the core schema: description, image, price, format, registration link and topics. */
+function eventDetails(html: string, text: string, event: Json | undefined, base: string, pageLinks: Array<{ href: string; text: string }>) {
+  const description = (event && supported(clean(event.description, 600), 'JSON-LD Event.description'))
+    ?? pending(clean(metaContent(html, 'og:description') ?? metaContent(html, 'description'), 600), 'Page description meta tag');
+
+  const imageSource = event ? asList(event.image).map(item => typeof item === 'string' ? item : (item as Json | null)?.url).find(item => typeof item === 'string') : undefined;
+  const imageUrl = (typeof imageSource === 'string' && supported(absoluteHttps(imageSource, base), 'JSON-LD Event.image'))
+    || pending(metaContent(html, 'og:image') ? absoluteHttps(metaContent(html, 'og:image')!, base) : null, 'og:image meta tag');
+
+  const offers = event ? asList(event.offers).filter((item): item is Json => !!item && typeof item === 'object') : [];
+  const priced = offers.map(offer => ({ amount: Number(String(offer.price ?? offer.lowPrice ?? '').replace(/,/g, '')), currency: clean(offer.priceCurrency, 3) ?? 'USD', url: typeof offer.url === 'string' ? offer.url : null }))
+    .filter(offer => Number.isFinite(offer.amount) && offer.amount >= 0).sort((a, b) => a.amount - b.amount);
+  const ticketText = text.match(TICKET_PRICE);
+  const price = priced.length ? supported(priced[0].amount === 0 ? 'Free' : `${priced[0].currency} ${priced[0].amount.toLocaleString('en-US')}`, 'JSON-LD Event.offers.price')
+    : ticketText ? pending(`${CURRENCY[ticketText[1]] ?? 'USD'} ${ticketText[2]}`, `"${ticketText[0].trim()}"`)
+    : /\bfree (?:admission|entry|to attend|event)\b/i.test(text) ? pending('Free', `"${text.match(/\bfree (?:admission|entry|to attend|event)\b/i)![0]}"`) : null;
+
+  const mode = typeof event?.eventAttendanceMode === 'string' ? ATTENDANCE.find(([pattern]) => pattern.test(String(event.eventAttendanceMode)))?.[1] ?? null : null;
+  const modeText = text.match(/\b(hybrid event|virtual event|online[- ]only|livestream(?:ed)? only|in[- ]person (?:event|only))\b/i);
+  const attendanceMode = mode ? supported(mode, 'JSON-LD Event.eventAttendanceMode')
+    : modeText ? pending(/hybrid/i.test(modeText[1]) ? 'hybrid' : /in[- ]person/i.test(modeText[1]) ? 'in person' : 'online', `"${modeText[0]}"`) : null;
+
+  const offerUrl = priced.find(offer => offer.url)?.url ?? offers.map(offer => offer.url).find((url): url is string => typeof url === 'string');
+  const registerLink = pageLinks.find(link => /\b(register|registration|get (?:your )?tickets?|buy tickets?|rsvp|apply to attend|request (?:an )?invit)/i.test(link.text));
+  const registrationUrl = (offerUrl && supported(absoluteHttps(offerUrl, base), 'JSON-LD Event.offers.url'))
+    || (registerLink ? pending(registerLink.href, `Link "${registerLink.text}"`) : null);
+
+  const declared = event ? asList(event.keywords).flatMap(item => String(item).split(',')) : [];
+  const metaTopics = (metaContent(html, 'keywords') ?? '').split(',');
+  const pick = (items: string[]) => [...new Set(items.map(item => htmlToText(item).trim()).filter(item => item.length > 1 && item.length <= 40))].slice(0, 12).join(', ');
+  const topics = (declared.length && supported(pick(declared) || null, 'JSON-LD Event.keywords')) || pending(pick(metaTopics) || null, 'keywords meta tag');
+
+  return { description, imageUrl: imageUrl || null, price, attendanceMode, registrationUrl: registrationUrl || null, topics: topics || null };
 }
 
 const TIER = /\b(Title|Presenting|Diamond|Platinum|Gold|Silver|Bronze|Startup|Community)\s+(?:sponsor(?:ship)?|tier|package|partner)?\s*[:\-–—]?\s*(?:US\s?)?\$\s?(\d{1,3}(?:,\d{3})+|\d+(?:\.\d+)?)\s*(k|K)?\b/g;
@@ -176,6 +233,7 @@ export function extractEvent(html: string, sourceUrl: string): EventExtraction {
     sourceUrl, title, startsOn, endsOn, city, country, venue, organizer, audienceSize, sponsorTiers,
     prospectusUrl: prospectus ? { value: prospectus.href, status: 'pending', evidence: `Link "${prospectus.text}"` } : null,
     contactUrl: contact ? { value: contact.href, status: 'pending', evidence: `Link "${contact.text}"` } : null,
+    ...eventDetails(html, text, event, sourceUrl, pageLinks),
     missing: [],
   };
   extraction.missing = EXTRACTION_FIELDS.filter(field => field === 'sponsorTiers' ? sponsorTiers.length === 0 : extraction[field] === null);

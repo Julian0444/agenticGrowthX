@@ -54,3 +54,15 @@ test('events found on the web become opportunities that count toward Discover', 
   const discover = EXIT_CRITERIA.candidates_found(readProjectState(workspaceId, project.id));
   assert.deepEqual(discover, { met: true, detail: '3 candidate events with source evidence.' });
 });
+
+test('richer details: description, image, price, format, registration and topics', () => {
+  const structured = extractEvent(`<script type="application/ld+json">{"@type":"Event","name":"Agents Summit 2027","startDate":"2027-03-02","description":"Two days for teams shipping AI agents.","image":{"url":"/cover.jpg"},"eventAttendanceMode":"https://schema.org/MixedEventAttendanceMode","keywords":["AI agents","LLMOps"],"offers":[{"price":"299","priceCurrency":"USD","url":"https://agents.example.org/tickets"},{"price":"149","priceCurrency":"USD"}]}</script>`, 'https://agents.example.org/2027');
+  assert.deepEqual({ description: structured.description?.value, image: structured.imageUrl?.value, price: structured.price?.value, mode: structured.attendanceMode?.value, registration: structured.registrationUrl?.value, topics: structured.topics?.value },
+    { description: 'Two days for teams shipping AI agents.', image: 'https://agents.example.org/cover.jpg', price: 'USD 149', mode: 'hybrid', registration: 'https://agents.example.org/tickets', topics: 'AI agents, LLMOps' });
+  assert.equal(structured.price?.status, 'supported');
+
+  const plain = extractEvent(`<title>Builders Night</title><meta name="description" content="Founders&#x27; night for AI builders"><meta property="og:image" content="https://cdn.example.org/night.png"><meta name="keywords" content="founders, AI, demos"><p>Early-bird tickets from $45. This is an in-person event.</p><a href="/rsvp">RSVP now</a>`, 'https://night.example.org/');
+  assert.deepEqual({ description: plain.description?.value, image: plain.imageUrl?.value, price: plain.price?.value, mode: plain.attendanceMode?.value, registration: plain.registrationUrl?.value, topics: plain.topics?.value },
+    { description: "Founders' night for AI builders", image: 'https://cdn.example.org/night.png', price: 'USD 45', mode: 'in person', registration: 'https://night.example.org/rsvp', topics: 'founders, AI, demos' });
+  assert.ok([plain.description, plain.price, plain.registrationUrl].every(field => field?.status === 'pending'), 'text and meta tags stay pending until checked');
+});

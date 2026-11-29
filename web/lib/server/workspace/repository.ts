@@ -503,7 +503,8 @@ export function discoveredEventViews(workspaceId: string): DiscoveredEventView[]
   const records = rows<Record<string, unknown>>(db().prepare(`SELECT * FROM discovered_events WHERE workspace_id = ? AND status <> 'rejected'
     ORDER BY starts_on IS NULL, starts_on, rowid LIMIT ?`).all(workspaceId, MAX_DISCOVERED_IN_SNAPSHOT));
   return records.map(record => {
-    const claims = rows<{ field: string; status: ClaimStatus; source_url: string }>(db().prepare('SELECT field, status, source_url FROM claims WHERE workspace_id = ? AND subject_id = ?').all(workspaceId, String(record.id)));
+    const claims = rows<{ field: string; status: ClaimStatus; source_url: string; value: string }>(db().prepare('SELECT field, status, source_url, value FROM claims WHERE workspace_id = ? AND subject_id = ? ORDER BY observed_at, rowid').all(workspaceId, String(record.id)));
+    const latest = (field: string) => claims.filter(claim => claim.field === field && claim.status !== 'conflicting').at(-1)?.value ?? null;
     const claimCounts: Record<ClaimStatus, number> = { supported: 0, pending: 0, conflicting: 0 };
     for (const claim of claims) claimCounts[claim.status] += 1;
     const urls = [...new Set([String(record.url), ...claims.map(claim => String(claim.source_url))])];
@@ -515,6 +516,11 @@ export function discoveredEventViews(workspaceId: string): DiscoveredEventView[]
       createdAt: String(record.created_at), updatedAt: String(record.updated_at),
       sources: urls.map(url => ({ url, host: new URL(url).hostname })), claimCounts,
       conflictingFields: [...new Set(claims.filter(claim => claim.status === 'conflicting').map(claim => String(claim.field)))],
+      details: {
+        description: latest('description'), imageUrl: latest('imageUrl'), price: latest('price'), attendanceMode: latest('attendanceMode'),
+        registrationUrl: latest('registrationUrl'), topics: latest('topics'), audienceSize: latest('audienceSize'),
+        sponsorTiers: [...new Set(claims.filter(claim => claim.field === 'sponsorTier').map(claim => claim.value))],
+      },
     };
   });
 }

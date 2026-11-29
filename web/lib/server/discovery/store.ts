@@ -158,6 +158,7 @@ export function listClaims(workspaceId: string, subjectType: ClaimSubjectType, s
 
 /** Extraction field to claim field. Sponsor tiers become one claim each. */
 const CLAIM_FIELDS = ['title', 'startsOn', 'endsOn', 'city', 'country', 'venue', 'organizer', 'audienceSize', 'prospectusUrl', 'contactUrl'] as const;
+export const DETAIL_FIELDS = ['description', 'imageUrl', 'price', 'attendanceMode', 'registrationUrl', 'topics'] as const;
 const EVENT_COLUMNS: Partial<Record<typeof CLAIM_FIELDS[number], string>> = {
   title: 'title', startsOn: 'starts_on', endsOn: 'ends_on', city: 'city', country: 'country', venue: 'venue', organizer: 'organizer',
 };
@@ -275,5 +276,10 @@ export function recordObservation(workspaceId: string, input: {
     if (found) observe(field, found.value, found.status, true);
   }
   for (const tier of extraction.sponsorTiers) observe('sponsorTier', tier.value, tier.status, false);
+  // Descriptive details change between pages and visits; they are kept per source without conflict checks.
+  for (const field of DETAIL_FIELDS) {
+    const found = extraction[field];
+    if (found) observe(field, found.value, found.status, false);
+  }
   return { event: mapEvent(record), created, matchedBy, previous, claims, conflicts };
 }

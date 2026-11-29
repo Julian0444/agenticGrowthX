@@ -90,7 +90,20 @@ export interface DiscoveredEvent {
 }
 
 /** A discovered event as the workspace shows it: its fields, where they came from, and how well sources agree. */
+/** The latest value each source gave for the descriptive fields; every value is an unverified claim. */
+export interface DiscoveredEventDetails {
+  description: string | null;
+  imageUrl: string | null;
+  price: string | null;
+  attendanceMode: string | null;
+  registrationUrl: string | null;
+  topics: string | null;
+  audienceSize: string | null;
+  sponsorTiers: string[];
+}
+
 export interface DiscoveredEventView extends DiscoveredEvent {
+  details: DiscoveredEventDetails;
   /** Every page that stated a field, by host. */
   sources: Array<{ url: string; host: string }>;
   claimCounts: Record<ClaimStatus, number>;
