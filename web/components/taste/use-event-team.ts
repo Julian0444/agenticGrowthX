@@ -1,5 +1,6 @@
 'use client';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import type { EventActionId } from '@/lib/contracts/event-actions';
 import { workspaceHeaders } from '@/lib/client/workspace-request';
 import type { CompanyBrand } from '@/lib/contracts/company-brand';
 import type { EventDraftFields, EventDraftRecord, WorkspaceSnapshot } from '@/lib/contracts/agent-workspace';
@@ -61,6 +62,13 @@ export function useEventTeam(preparedDemo = false) {
     const result = await api<{ run: { id: string } }>('/api/runs', { objective, opportunityId: eventId ? mapping[eventId] ?? eventId : undefined, projectId: projectId ?? undefined, idempotencyKey: crypto.randomUUID() });
     activeRun.current = result.run.id; setRunning(true); setError(''); setAnswer('');
   }, [ensure, refresh, mapping]);
+  const runEventAction = useCallback(async (action: EventActionId, opportunityId: string, projectId?: string | null) => {
+    await ensure();
+    const snapshot = await refresh();
+    if (!snapshot.modelConfigured) throw new Error('No agent model is configured on this deployment yet.');
+    const result = await api<{ run: { id: string } }>('/api/runs', { action, opportunityId, projectId: projectId ?? undefined, idempotencyKey: crypto.randomUUID() });
+    activeRun.current = result.run.id; setRunning(true); setError(''); setAnswer('');
+  }, [ensure, refresh]);
   async function retryRun() {
     const run = workspace?.runs.find(item => item.status === 'failed');
     if (!run) return;
@@ -115,5 +123,5 @@ export function useEventTeam(preparedDemo = false) {
     await api(`/api/drafts/${record.id}`, { expectedVersion: record.version, fields }, 'PATCH');
     await refresh();
   }
-  return { workspace, brand, error, running, answer, mapping, editing, extractBrand, saveBrief, saveDraft, saveRecord, askTeam, retryRun, refresh, clearAnswer: () => setAnswer(''), clearError: () => setError('') };
+  return { workspace, brand, error, running, answer, mapping, editing, extractBrand, saveBrief, saveDraft, saveRecord, askTeam, runEventAction, retryRun, refresh, clearAnswer: () => setAnswer(''), clearError: () => setError('') };
 }
