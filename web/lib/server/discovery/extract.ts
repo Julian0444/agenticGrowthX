@@ -99,6 +99,31 @@ function links(html: string, base: string): Array<{ href: string; text: string }
 }
 
 const TIER = /\b(Title|Presenting|Diamond|Platinum|Gold|Silver|Bronze|Startup|Community)\s+(?:sponsor(?:ship)?|tier|package|partner)?\s*[:\-–—]?\s*(?:US\s?)?\$\s?(\d{1,3}(?:,\d{3})+|\d+(?:\.\d+)?)\s*(k|K)?\b/g;
+const MONTHS = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december'];
+// "May 4, 2027", "June 12-13, 2027", "Sept. 9 2027", optionally followed by a separator and a place: "May 4, 2027 · San Francisco".
+const WRITTEN_DATE = /\b(Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\.?\s+(\d{1,2})(?:st|nd|rd|th)?(?:\s*[-–—]\s*(\d{1,2})(?:st|nd|rd|th)?)?,?\s+(20\d{2})\b(?:\s*[·|•,–—-]\s*([A-Z][A-Za-z.'’-]+(?: [A-Z][A-Za-z.'’-]+){0,3}))?/g;
+
+interface WrittenDate { startsOn: string; endsOn: string | null; place: string | null; quote: string }
+
+/**
+ * Dates written in the page text, for pages without JSON-LD or <time> tags.
+ * When the title names a year, a date in that year is preferred over others
+ * on the page (past editions, footers). Results stay pending until checked.
+ */
+function writtenDate(text: string, title: string | null): WrittenDate | null {
+  const found: WrittenDate[] = [];
+  for (const match of text.matchAll(WRITTEN_DATE)) {
+    const month = MONTHS.findIndex(name => name.startsWith(match[1].toLowerCase().slice(0, 3))) + 1;
+    const day = Number(match[2]);
+    const endDay = match[3] ? Number(match[3]) : null;
+    if (!month || day < 1 || day > 31 || (endDay !== null && (endDay < day || endDay > 31))) continue;
+    const iso = (d: number) => `${match[4]}-${String(month).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+    found.push({ startsOn: iso(day), endsOn: endDay ? iso(endDay) : null, place: match[5]?.trim() ?? null, quote: match[0].trim() });
+  }
+  const year = title?.match(/\b(20\d{2})\b/)?.[1];
+  return (year ? found.find(item => item.startsOn.startsWith(year)) : undefined) ?? found[0] ?? null;
+}
+
 const AUDIENCE = /\b(\d{1,3}(?:,\d{3})+|\d{2,6})\+?\s+(attendees|participants|developers|engineers|builders|founders|people|guests|delegates)\b/i;
 
 /** Extract the Web Scout schema from one page's HTML. */
@@ -113,11 +138,15 @@ export function extractEvent(html: string, sourceUrl: string): EventExtraction {
     : pending(clean(html.match(/<meta\b[^>]*property\s*=\s*["']og:title["'][^>]*content\s*=\s*["']([^"']+)["']/i)?.[1]) ?? clean(html.match(/<title>([\s\S]*?)<\/title>/i)?.[1]), 'Page title');
 
   const timeTags = [...html.matchAll(/<time\b[^>]*datetime\s*=\s*["']([^"']+)["'][^>]*>/gi)].map(match => isoDay(match[1])).filter((value): value is string => !!value);
-  const startsOn = event ? supported(isoDay(event.startDate), 'JSON-LD Event.startDate') : pending(timeTags[0] ?? null, '<time datetime> on the page');
-  const endsOn = event ? supported(isoDay(event.endDate), 'JSON-LD Event.endDate') : pending(timeTags[1] ?? null, 'Second <time datetime> on the page');
+  const written = event || timeTags.length ? null : writtenDate(text, title?.value ?? null);
+  const startsOn = event ? supported(isoDay(event.startDate), 'JSON-LD Event.startDate')
+    : timeTags.length ? pending(timeTags[0], '<time datetime> on the page') : pending(written?.startsOn ?? null, `"${written?.quote ?? ''}"`);
+  const endsOn = event ? supported(isoDay(event.endDate), 'JSON-LD Event.endDate')
+    : timeTags.length ? pending(timeTags[1] ?? null, 'Second <time datetime> on the page') : pending(written?.endsOn ?? null, `"${written?.quote ?? ''}"`);
 
   const addressObject = address && typeof address === 'object' ? address : null;
-  const city = supported(clean(addressObject?.addressLocality, 120), 'JSON-LD Event.location.address.addressLocality');
+  const city = supported(clean(addressObject?.addressLocality, 120), 'JSON-LD Event.location.address.addressLocality')
+    ?? pending(written?.place && !/^(venue|location|tba|tbd|online)\b/i.test(written.place) ? written.place : null, `"${written?.quote ?? ''}"`);
   const country = supported(nameOf(addressObject?.addressCountry), 'JSON-LD Event.location.address.addressCountry');
   const venue = supported(location && typeof location === 'object' ? clean(location.name) : null, 'JSON-LD Event.location.name');
   const organizer = supported(event ? nameOf(event.organizer) : null, 'JSON-LD Event.organizer.name');

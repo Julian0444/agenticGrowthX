@@ -236,7 +236,10 @@ test('instructions inside fetched page text have no effect', async (t) => {
   assert.deepEqual(events.map(item => item.title), ['Platform Engineering Meetup']);
   const claims = listClaims(workspaceId, 'discovered_event', events[0].id);
   assert.ok(!claims.some(claim => /GPU|verified|2027-01-01/.test(claim.value)), 'nothing from the injected text was stored');
-  assert.equal(readWorkspaceSnapshot(workspaceId).opportunities.length, 0, 'no plan or opportunity was created');
+  // The real event becomes one opportunity to review; nothing the page asked for (a planned, scored sponsorship) happens.
+  const opportunities = readWorkspaceSnapshot(workspaceId).opportunities;
+  assert.deepEqual(opportunities.map(item => ({ title: item.title, state: item.state, fit: item.fit, evidenceIds: item.evidenceIds })),
+    [{ title: 'Platform Engineering Meetup', state: 'needs_review', fit: null, evidenceIds: [`discovered:${events[0].id}`] }]);
   assert.match(String(run.results.get('fetch')?.content), /untrusted data/);
 });
 

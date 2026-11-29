@@ -275,6 +275,26 @@ function insertOpportunity(workspaceId: string, input: CreateOpportunityInput): 
   return getOpportunity(workspaceId, opportunityId);
 }
 
+/** The evidence reference an opportunity carries for an event found on the web. */
+export const discoveredEvidenceId = (discoveredEventId: string) => `discovered:${discoveredEventId}`;
+
+/**
+ * Make an event found on the web reviewable like any other opportunity, once.
+ * Runs inside the task's commit (no transaction of its own). An event that is
+ * the same edition as a catalog event already in the plan is not added twice.
+ */
+export function ensureDiscoveredOpportunity(workspaceId: string, input: { discoveredEventId: string; title: string; catalogEditionId: string | null; action: WorkspaceOpportunity['action'] }): { opportunity: WorkspaceOpportunity; created: boolean } {
+  const evidenceId = discoveredEvidenceId(input.discoveredEventId);
+  const existing = rows<Record<string, unknown>>(db().prepare('SELECT * FROM opportunities WHERE workspace_id = ? AND (instr(evidence_ids_json, ?) > 0 OR (? IS NOT NULL AND catalog_event_id = ?)) ORDER BY created_at LIMIT 1')
+    .all(workspaceId, JSON.stringify(evidenceId), input.catalogEditionId, input.catalogEditionId)).map(mapOpportunity)[0];
+  if (existing) return { opportunity: existing, created: false };
+  const opportunity = insertOpportunity(workspaceId, {
+    title: input.title.slice(0, 240), catalogEventId: input.catalogEditionId, action: input.action, state: 'needs_review',
+    rationale: 'Found on the web. Its fields are unverified claims from the event\'s own pages until they are checked.', evidenceIds: [evidenceId],
+  });
+  return { opportunity, created: true };
+}
+
 function getOpportunity(workspaceId: string, opportunityId: string): WorkspaceOpportunity {
   const record = row<Record<string, unknown>>(db().prepare('SELECT * FROM opportunities WHERE workspace_id = ? AND id = ?').get(workspaceId, opportunityId));
   if (!record) throw new WorkspaceNotFound('Opportunity was not found in this workspace.');

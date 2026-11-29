@@ -245,7 +245,11 @@ function taskLimits(context: ClaimedAgentTask): TaskLimits {
 /** The deterministic fit of one opportunity. Owned concepts without a catalog event score on what is known. */
 function fitForOpportunity(context: ClaimedAgentTask, opportunity: WorkspaceOpportunity): FitScore {
   const detail = opportunity.catalogEventId ? getEventDetail(opportunity.catalogEventId) : null;
+  // An event found on the web scores from its saved fields and the sponsor tiers on its own pages.
+  const discoveredId = opportunity.evidenceIds.find(item => item.startsWith('discovered:'))?.slice('discovered:'.length);
+  const found = !detail && discoveredId ? listDiscoveredEvents(context.workspaceId).find(item => item.id === discoveredId) : undefined;
   const event: FitEvent = detail ? fitEventFromDetail(detail)
+    : found ? { title: found.title, topics: [], category: null, city: found.city, country: found.country, modality: null, startDate: found.startsOn, endDate: found.endsOn, costs: sponsorTierCosts(listClaims(context.workspaceId, 'discovered_event', found.id)) }
     : { title: opportunity.title, topics: [], category: null, city: null, country: null, modality: null, startDate: null, endDate: null, costs: [] };
   // The catalog has no prices; sponsor tiers found on the event's own pages are the known costs.
   if (opportunity.catalogEventId) {
@@ -470,11 +474,19 @@ function discoveryEffects(context: ClaimedAgentTask, state: StagedState): Comple
     // Other projects that rely on this event are woken; this project's Lead already follows up.
     notifyEventChanges(context.workspaceId, result.event, changedFields(result), discovery.observedAt, { excludeProjectId: projectId });
     const title = result.event.title;
+    // The event becomes a reviewable opportunity, so stage gates and the Qualifier can use it.
+    const action = context.project ? (context.project.playbook.kind === 'host' ? 'attend' as const : 'sponsor' as const) : 'research' as const;
+    const added = workspaceRepository.ensureDiscoveredOpportunity(context.workspaceId, { discoveredEventId: result.event.id, title, catalogEditionId: result.event.catalogEditionId, action });
     const events = [{
-      role: 'web_scout' as const, kind: 'discovery.event_recorded', opportunityId: null,
+      role: 'web_scout' as const, kind: 'discovery.event_recorded', opportunityId: added.opportunity.id as string | null,
       message: result.created ? `Web Scout found an event to review: ${title}. Its fields are unverified claims.` : `Web Scout added a source for ${title}.`,
       metadata: { discoveredEventId: result.event.id, sourceUrl: discovery.extraction.sourceUrl, created: result.created, matchedBy: result.matchedBy, catalogEditionId: result.event.catalogEditionId, claims: result.claims.length },
     }];
+    if (added.created) events.push({
+      role: 'web_scout' as const, kind: 'discovery.opportunity_added', opportunityId: added.opportunity.id,
+      message: `${title} was added to your plan for review.`,
+      metadata: { discoveredEventId: result.event.id, sourceUrl: discovery.extraction.sourceUrl, created: true, matchedBy: result.matchedBy, catalogEditionId: result.event.catalogEditionId, claims: result.claims.length } as never,
+    });
     if (result.conflicts.length) events.push({
       role: 'web_scout' as const, kind: 'discovery.claim_conflict', opportunityId: null,
       message: `Sources disagree on ${result.conflicts.join(', ')} for ${title}; both values are kept as conflicting.`,
