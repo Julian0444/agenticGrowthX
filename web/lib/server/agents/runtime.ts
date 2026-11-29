@@ -210,7 +210,8 @@ const MAX_OUTBOUND = 8;
 const DAY_MS = 86_400_000;
 const WEB_ROLES: WorkspaceAgentRole[] = ['web_scout', 'prospector'];
 const isScoutRole = (role: WorkspaceAgentRole) => role === 'scout' || role === 'web_scout';
-const MAX_WEB_PAGES = 6;
+// Enough for eight events plus pages that turn out to be listings or past editions.
+const MAX_WEB_PAGES = 16;
 const MAX_DISCOVERIES = 8;
 
 function currentStage(project: ProjectState) {

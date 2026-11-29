@@ -66,3 +66,15 @@ test('richer details: description, image, price, format, registration and topics
     { description: "Founders' night for AI builders", image: 'https://cdn.example.org/night.png', price: 'USD 45', mode: 'in person', registration: 'https://night.example.org/rsvp', topics: 'founders, AI, demos' });
   assert.ok([plain.description, plain.price, plain.registrationUrl].every(field => field?.status === 'pending'), 'text and meta tags stay pending until checked');
 });
+
+test('event names from page titles drop page words and site names', async () => {
+  const { eventNameFromTitle } = await import('../lib/server/discovery/extract');
+  assert.equal(eventNameFromTitle('Sponsor Compute 2027 | Daytona'), 'Compute 2027');
+  assert.equal(eventNameFromTitle('i27 — Sponsors'), 'i27');
+  assert.equal(eventNameFromTitle('Become a Sponsor | AI Infra Summit 2027'), 'AI Infra Summit 2027');
+  assert.equal(eventNameFromTitle('LAUNCH FEST 2027'), 'LAUNCH FEST 2027');
+  const { buildDiscoveryQueries } = await import('../lib/server/discovery/scheduler');
+  const queries = buildDiscoveryQueries({ company: 'Acme', website: 'https://acme.example', objective: 'awareness', audience: 'Founders', topics: 'AI infrastructure', geography: 'San Francisco first; worldwide alternatives when relevant', from: '2027-01-01', to: '2027-07-30', budget: '8000', currency: 'USD', constraints: '' }, { goal: 'x', playbookId: 'sponsor-v6' }, new Date('2026-11-28T12:00:00Z'));
+  assert.ok(queries.every(query => !/alternati|first;/.test(query)), 'the place in queries is the city, not a cut-off phrase');
+  assert.match(queries[0], /San Francisco 2027/);
+});

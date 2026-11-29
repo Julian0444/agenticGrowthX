@@ -115,6 +115,21 @@ function metaContent(html: string, key: string): string | null {
     ?? html.match(new RegExp(`<meta\\b[^>]*content\\s*=\\s*["']([^"']*)["'][^>]*(?:property|name)\\s*=\\s*["']${name}["']`, 'i'))?.[1] ?? null;
 }
 
+const PAGE_WORDS = /^(?:become an? |our |the )?(?:sponsors?|sponsorship(?: opportunities)?|partners?|partnerships?|exhibit(?:ors?)?|tickets?|register|registration|home|about|agenda|speakers?|faq)$/i;
+
+/**
+ * An event name from a page title such as "Sponsor — Founders Summit | The Top"
+ * or "Sponsor Compute 2027 | Daytona": page words and site names are dropped,
+ * and the part naming the edition (with a year) is preferred.
+ */
+export function eventNameFromTitle(title: string | null): string | null {
+  if (!title) return null;
+  const parts = title.split(/\s+[|•·]\s+|\s+[—–-]\s+/).map(part => part.trim()).filter(Boolean);
+  const named = parts.filter(part => !PAGE_WORDS.test(part)).map(part => part.replace(/^(?:become an? |the )?sponsor(?:ship)?(?: opportunities)?(?: at| for)?\s+/i, '').replace(/\s+(?:sponsors?|sponsorship)$/i, '').trim()).filter(Boolean);
+  if (!named.length) return title;
+  return named.find(part => /\b20\d{2}\b/.test(part)) ?? named[0];
+}
+
 const asList = (value: unknown): unknown[] => (Array.isArray(value) ? value : value == null ? [] : [value]);
 const ATTENDANCE: Array<[RegExp, string]> = [[/mixed/i, 'hybrid'], [/online/i, 'online'], [/offline/i, 'in person']];
 const TICKET_PRICE = /\b(?:tickets?|passes?|registration|admission|early[- ]bird)\b[^.$€£\n]{0,40}?(?:from\s+|starting at\s+)?(US\$|\$|€|£)\s?(\d{1,3}(?:,\d{3})*|\d+)(?:\.\d{2})?/i;
@@ -192,7 +207,7 @@ export function extractEvent(html: string, sourceUrl: string): EventExtraction {
 
   const title = event
     ? supported(clean(event.name), 'JSON-LD Event.name')
-    : pending(clean(html.match(/<meta\b[^>]*property\s*=\s*["']og:title["'][^>]*content\s*=\s*["']([^"']+)["']/i)?.[1]) ?? clean(html.match(/<title>([\s\S]*?)<\/title>/i)?.[1]), 'Page title');
+    : pending(eventNameFromTitle(clean(html.match(/<meta\b[^>]*property\s*=\s*["']og:title["'][^>]*content\s*=\s*["']([^"']+)["']/i)?.[1]) ?? clean(html.match(/<title>([\s\S]*?)<\/title>/i)?.[1])), 'Page title');
 
   const timeTags = [...html.matchAll(/<time\b[^>]*datetime\s*=\s*["']([^"']+)["'][^>]*>/gi)].map(match => isoDay(match[1])).filter((value): value is string => !!value);
   const written = event || timeTags.length ? null : writtenDate(text, title?.value ?? null);

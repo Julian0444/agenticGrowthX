@@ -171,7 +171,8 @@ function years(brief: ResearchBrief | null, now: Date): string {
 export function buildDiscoveryQueries(brief: ResearchBrief | null, project: Pick<Project, 'goal' | 'playbookId'>, now: Date): string[] {
   const topics = clean(brief?.topics?.split(/[,;/|]/).map(part => part.trim()).filter(Boolean).slice(0, 2).join(' '), 60) || clean(project.goal, 60);
   const audience = clean(brief?.audience, 50);
-  const geography = clean(brief?.geography, 40);
+  // "San Francisco first; worldwide alternatives when relevant" searches for San Francisco, not a cut-off phrase.
+  const geography = clean(brief?.geography?.split(/[;(]|\bfirst\b|\bor\b/i)[0], 40);
   const when = years(brief, now);
   const hosting = project.playbookId.startsWith('host');
   const candidates = hosting
