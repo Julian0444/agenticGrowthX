@@ -288,5 +288,5 @@ export interface RoleDefinition {
 }
 
 export function getRoleDefinition(role: WorkspaceAgentRole): RoleDefinition {
-  return { role, system: instructions[role], tools: [...roleTools[role], finalizer], maxToolCalls: role === 'producer' || role === 'web_scout' || role === 'campaign' ? 20 : role === 'analyst' ? 12 : role === 'scout' || role === 'qualifier' || role === 'prospector' ? 14 : 10 };
+  return { role, system: instructions[role], tools: [...roleTools[role], finalizer], maxToolCalls: role === 'producer' || role === 'web_scout' || role === 'campaign' || role === 'prospector' ? 20 : role === 'analyst' ? 12 : role === 'scout' || role === 'qualifier' ? 14 : 10 };
 }
