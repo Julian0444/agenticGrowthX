@@ -47,7 +47,9 @@ export function eventFacts(opportunity: WorkspaceOpportunity, discovered: Discov
     venue: web?.venue ?? null,
     organizer: web?.organizer ?? null,
     description: web?.details.description ?? null,
-    topics: [...new Set([...(web?.details.topics?.split(',').map(item => item.trim()).filter(Boolean) ?? []), ...(catalog?.topics ?? [])])],
+    // Topic tags without the year, the city or the event's own name, which are shown elsewhere.
+    topics: [...new Set([...(web?.details.topics?.split(',').map(item => item.trim()).filter(Boolean) ?? []), ...(catalog?.topics ?? [])])]
+      .filter(topic => !/^\d{4}$/.test(topic) && ![web?.city ?? catalog?.city, opportunity.title].some(other => other && other.toLowerCase().includes(topic.toLowerCase()))),
     imageUrl: web?.details.imageUrl ?? null,
     price: web?.details.price ?? null,
     attendanceMode: web?.details.attendanceMode ?? catalog?.modality ?? null,
