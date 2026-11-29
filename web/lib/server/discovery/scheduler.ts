@@ -175,8 +175,10 @@ export function buildDiscoveryQueries(brief: ResearchBrief | null, project: Pick
   const when = years(brief, now);
   const hosting = project.playbookId.startsWith('host');
   const candidates = hosting
-    ? [`${topics} meetup ${geography} ${when}`, `${audience} events ${geography} ${when}`, `${topics} community events ${geography} ${when}`]
-    : [`${topics} conference ${geography} ${when} sponsorship prospectus`, `${topics} summit ${geography} ${when} sponsors`, `${audience} events ${geography} ${when}`];
+    ? [`${topics} meetup ${geography} ${when}`, `${audience} events ${geography} ${when}`, `${topics} community events ${geography} ${when}`,
+      `${topics} workshop ${geography} ${when}`, `${topics} hackathon ${geography} ${when}`, `${audience} networking ${geography} ${when}`]
+    : [`${topics} conference ${geography} ${when} sponsorship prospectus`, `${topics} summit ${geography} ${when} sponsors`, `${audience} events ${geography} ${when}`,
+      `${topics} conference ${geography} ${when}`, `${audience} summit ${when} call for sponsors`, `${topics} ${geography} ${when} become a sponsor`];
   const queries: string[] = [];
   for (const candidate of candidates) {
     const query = candidate.replace(/\s+/g, ' ').trim().slice(0, MAX_QUERY_LENGTH);

@@ -183,10 +183,10 @@ const MAX_CANDIDATES = 3;
 const MAX_SAVED_OPPORTUNITIES = 3;
 // Producer builds the full experience; Scout inspects up to three candidates.
 // Lead and Partnerships retain lower role-specific limits.
-const MAX_TOOL_CALLS = 30;
+const MAX_TOOL_CALLS = 40;
 // A three-candidate Scout run can need up to ten serial model turns (search,
 // inspect/save each candidate, stage the Lead follow-up, and finalize).
-const MAX_MODEL_ROUNDS = 12;
+const MAX_MODEL_ROUNDS = 16;
 // Limits for work outside a project. Project work uses its playbook stage limits.
 const MAX_DERIVED_TASKS = 1;
 const MAX_TOTAL_RUN_TASKS = 10;
@@ -211,7 +211,7 @@ const DAY_MS = 86_400_000;
 const WEB_ROLES: WorkspaceAgentRole[] = ['web_scout', 'prospector'];
 const isScoutRole = (role: WorkspaceAgentRole) => role === 'scout' || role === 'web_scout';
 const MAX_WEB_PAGES = 6;
-const MAX_DISCOVERIES = 3;
+const MAX_DISCOVERIES = 8;
 
 function currentStage(project: ProjectState) {
   const stage = project.playbook.stages.find(item => item.id === project.project.stage);
