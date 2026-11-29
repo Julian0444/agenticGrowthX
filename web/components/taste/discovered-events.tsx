@@ -42,7 +42,8 @@ export function DiscoveredEventList({ events, planned, selectedId, onSelect }: {
 }) {
   // An event already in the plan as a catalog opportunity is shown there, not twice.
   const plannedEditions = new Set(planned.map(item => item.catalogEventId).filter(Boolean));
-  const shown = events.filter(event => !event.catalogEditionId || !plannedEditions.has(event.catalogEditionId));
+  // An event already in the plan (from the catalog or as a web find) is listed there, not twice.
+  const shown = events.filter(event => (!event.catalogEditionId || !plannedEditions.has(event.catalogEditionId)) && !planned.some(item => item.evidenceIds.includes(`discovered:${event.id}`)));
   if (!shown.length) return null;
   return <section className="tg-discovered" aria-labelledby="tg-discovered-title">
     <div className="tg-discovered-heading"><Globe2 size={14} aria-hidden="true" /><h2 id="tg-discovered-title">Found on the web</h2><span>{shown.length}</span></div>

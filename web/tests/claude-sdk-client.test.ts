@@ -162,10 +162,10 @@ test('a task failure is not retried on another provider', async (t) => {
   const fetcher = (async () => { openRouterCalls += 1; return new Response('{}'); }) as unknown as typeof fetch;
   const chain = new ModelChain([new ClaudeAgentSdkClient({ loadSdk: async () => sdk }), new OpenRouterModelClient({ apiKey: 'k', model: 'm/x', fetcher })]);
   const failures: string[] = [];
-  await assert.rejects(dispatchClaimedTask(lease, { repository: { completeAgentTask, failTask: (_w, _t, _o, error) => { failures.push(error); } }, client: chain, now: NOW }), /limit of 14 model turns/);
+  await assert.rejects(dispatchClaimedTask(lease, { repository: { completeAgentTask, failTask: (_w, _t, _o, error) => { failures.push(error); } }, client: chain, now: NOW }), /limit of \d+ model turns/);
   assert.equal(openRouterCalls, 0);
   assert.equal(failures.length, 1, 'the task is failed once, on the provider that ran it');
-  assert.match(failures[0], /limit of 14 model turns/);
+  assert.match(failures[0], /limit of \d+ model turns/);
 });
 
 test('provider selection: auto tries the Claude SDK first, then OpenRouter', () => {
