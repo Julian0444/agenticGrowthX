@@ -179,3 +179,23 @@ test('provider selection: auto tries the Claude SDK first, then OpenRouter', () 
   assert.equal(isProviderFailure(new AgentModelRequestError('cut off', 200, false)), false);
   assert.equal(isProviderFailure(new Error('The role reached its limit')), false);
 });
+
+test('a stalled SDK session times out and the task moves to the next provider', async (t) => {
+  const { workspaceId, lease } = setupWorkspace(t);
+  const stalled: AgentSdkModule = {
+    tool: (name, _description, shape, handler) => ({ name, shape, handler }),
+    createSdkMcpServer: options => ({ tools: options.tools }),
+    query: ({ options }) => (async function* () {
+      // Never yields a result; ends only when the client aborts it.
+      await new Promise<void>(resolve => (options.abortController as AbortController).signal.addEventListener('abort', () => resolve()));
+    })(),
+  };
+  const replies = [
+    { choices: [{ finish_reason: 'tool_calls', message: { content: null, tool_calls: [{ id: 'r', type: 'function', function: { name: 'writeReport', arguments: JSON.stringify(REPORT) } }] } }] },
+    { choices: [{ finish_reason: 'tool_calls', message: { content: null, tool_calls: [{ id: 'd', type: 'function', function: { name: 'completeTask', arguments: JSON.stringify(DONE) } }] } }] },
+  ];
+  const fetcher = (async () => new Response(JSON.stringify(replies.shift()))) as unknown as typeof fetch;
+  const chain = new ModelChain([new ClaudeAgentSdkClient({ loadSdk: async () => stalled, timeoutMs: 1_000 }), new OpenRouterModelClient({ apiKey: 'k', model: 'anthropic/claude-opus-5-5', fetcher })]);
+  await dispatchClaimedTask(lease, { repository: { completeAgentTask, failTask: () => undefined }, client: chain, now: NOW });
+  assert.equal(readWorkspaceSnapshot(workspaceId).tasks.find(task => task.id === lease.id)?.status, 'succeeded', 'OpenRouter finished the task after the SDK timed out');
+});

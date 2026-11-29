@@ -90,6 +90,8 @@ export interface ClaudeSdkClientOptions {
   executable?: string;
   loadSdk?: () => Promise<AgentSdkModule>;
   env?: Env;
+  /** Wall-clock limit for one session (CLAUDE_SDK_TIMEOUT_MS, default 10 minutes). Past it the task can run on the next provider. */
+  timeoutMs?: number;
 }
 
 export class ClaudeAgentSdkClient {
@@ -100,6 +102,7 @@ export class ClaudeAgentSdkClient {
   private readonly executable?: string;
   private readonly loadSdk: () => Promise<AgentSdkModule>;
   private readonly env: Env;
+  private readonly timeoutMs: number;
 
   constructor(options: ClaudeSdkClientOptions = {}) {
     this.env = options.env ?? process.env;
@@ -108,6 +111,8 @@ export class ClaudeAgentSdkClient {
     this.sdkModel = model;
     this.executable = (options.executable ?? this.env.CLAUDE_CODE_EXECUTABLE)?.trim() || undefined;
     this.loadSdk = options.loadSdk ?? loadInstalledSdk;
+    const timeout = options.timeoutMs ?? Number(this.env.CLAUDE_SDK_TIMEOUT_MS);
+    this.timeoutMs = Number.isFinite(timeout) && timeout >= 1_000 ? Math.min(timeout, 60 * 60_000) : 10 * 60_000;
     this.model = `claude-agent-sdk/${model ?? 'default'}`;
   }
 
@@ -163,6 +168,10 @@ export class ClaudeAgentSdkClient {
     let turns = 0;
     let costUsd: number | null = null;
     let failure: string | null = null;
+    let timedOut = false;
+    const started = Date.now();
+    // A stalled session must not hold up every task queued behind it.
+    const timer = setTimeout(() => { timedOut = true; session.close?.(); abortController.abort(); }, this.timeoutMs);
     try {
       for await (const message of session) {
         if (message.type === 'assistant') turns += 1;
@@ -174,12 +183,15 @@ export class ClaudeAgentSdkClient {
       }
     } catch (error) {
       // A finished task can still see the session error out as it is torn down.
-      if (!accepted) throw classify(error instanceof Error ? error.message : String(error), input.maxTurns);
+      if (!accepted && !timedOut) throw classify(error instanceof Error ? error.message : String(error), input.maxTurns);
     } finally {
+      clearTimeout(timer);
       session.close?.();
       abortController.abort();
+      console.info(`Claude Agent SDK session: ${turns} turns, ${Math.round((Date.now() - started) / 1000)}s${timedOut ? ', timed out' : ''}${accepted ? '' : ', not completed'}.`);
     }
     if (accepted) return { final, turns, costUsd };
+    if (timedOut) throw new AgentModelRequestError(`Claude Agent SDK session took longer than ${Math.round(this.timeoutMs / 60_000)} minutes.`, 408, true);
     if (failure) throw classify(failure, input.maxTurns);
     throw new Error('The model ended without calling completeTask; no agent result was persisted.');
   }
