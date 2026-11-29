@@ -17,7 +17,7 @@ import type { EventDesignBrief } from '../../contracts/company-brand';
 import type { ExitCriterionResult, ProjectState } from '../../contracts/project';
 import { PLAYBOOK_EXIT_CRITERIA } from '../pipeline/playbooks';
 import { ToolBudgetExhausted } from '../discovery/budget';
-import { safeFetchPage, type Resolver } from '../discovery/fetch';
+import { htmlToText, safeFetchPage, type Resolver } from '../discovery/fetch';
 import { findSameEvent } from '../discovery/dedupe';
 import { extractEvent, type EventExtraction } from '../discovery/extract';
 import { parseFeed } from '../discovery/feeds';
@@ -279,6 +279,18 @@ function campaignFacts(context: ClaimedAgentTask, opportunity: WorkspaceOpportun
 }
 
 export const EVENT_ACTION_REF = 'request:event-action';
+
+/** The recorded facts for the task's event when it was found on the web; each value is a claim from the event's own pages. */
+function assignedEventFacts(context: ClaimedAgentTask): Record<string, unknown> | null {
+  const discoveredId = context.opportunity?.evidenceIds.find(item => item.startsWith('discovered:'))?.slice('discovered:'.length);
+  const view = discoveredId ? workspaceRepository.discoveredEventViews(context.workspaceId).find(item => item.id === discoveredId) : undefined;
+  if (!view) return null;
+  return {
+    title: view.title, startsOn: view.startsOn, endsOn: view.endsOn, city: view.city, country: view.country, venue: view.venue, organizer: view.organizer,
+    url: view.url, sources: view.sources.map(item => item.url), conflictingFields: view.conflictingFields, ...view.details,
+    note: 'Recorded from the event\'s own pages and not verified: attribute dates and places to the organizer.',
+  };
+}
 
 function webBudget(context: ClaimedAgentTask): { workspaceId: string; projectId: string | null } {
   return { workspaceId: context.workspaceId, projectId: context.project?.project.id ?? null };
@@ -973,7 +985,8 @@ async function toolHandler(
       const url = canonicalUrl(args.url);
       const page = state.webPages.get(url);
       if (!page) throw new Error('Fetch the page with fetchPage first; contacts are read only from pages fetched in this task.');
-      const organization = String(args.organization ?? '').trim().slice(0, 200);
+      // Names copied from page text can carry HTML entities ("Founders &amp; Operators").
+      const organization = htmlToText(String(args.organization ?? '')).slice(0, 200);
       const host = new URL(page.url).hostname;
       const fromPage = contactsFromPage(page.body || page.text, page.url);
       const suggested = context.web.enrichment ? contactsFromEnrichment(await context.web.enrichment.findContacts({ organization, domain: host }), host) : [];
@@ -1340,6 +1353,8 @@ async function runModel(
       learnedPreferences: listPreferences(context.workspaceId).map(item => ({ id: item.id, statement: item.statement, evidence: item.evidence })),
       brand: context.store.readCompanyBrand(context.workspaceId),
       assignedOpportunity: context.opportunity,
+      // What the event's own pages say (dates, place, description, price), so copy can use the recorded facts.
+      assignedEvent: assignedEventFacts(context),
       opportunities: context.opportunities.slice(0, 12),
       taskResults: context.tasks.filter(task => task.id !== context.task.id).slice(-8).map(task => ({ role: task.assignedRole, objective: task.objective, status: task.status, result: task.result })),
       inboundEvents: context.events.filter(event => /inbound|reply/i.test(event.kind)).slice(-5).map(event => ({ kind: event.kind, message: event.message, metadata: event.metadata })),
