@@ -93,7 +93,7 @@ export interface EventDraftRecord {
 
 export interface WorkspaceSnapshot {
   /** 'stub' is the deterministic test provider: it does no research. */
-  provider?: 'brainbase' | 'anthropic' | 'openrouter' | 'stub';
+  provider?: 'brainbase' | 'anthropic' | 'openrouter' | 'claude-agent-sdk' | 'auto' | 'stub';
   workspaceId: string;
   demoMode: true;
   modelConfigured: boolean;

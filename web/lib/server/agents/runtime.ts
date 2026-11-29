@@ -6,8 +6,9 @@ import { AGENT_ROLES } from '../../contracts/agent-workspace';
 import type { EventSummary, ResearchBrief, SearchFilters } from '../../contracts/event-gtm';
 import { getEventDetail, searchEvents } from '@growthx/catalog';
 import type { ClaimedTask, CompleteAgentTaskInput, TimelineEventInput } from '../workspace/repository';
-import { AgentModelRequestError, AgentTaskYield, AnthropicModelClient, type AnthropicContentBlock, type AnthropicMessage, type AnthropicTool, type AgentModelClient } from './model-client';
-import { OpenRouterModelClient, openRouterEnabled } from './openrouter-client';
+import { AgentModelRequestError, AgentTaskYield, type AnthropicContentBlock, type AnthropicMessage, type AnthropicTool, type AgentModelClient } from './model-client';
+import { drivesTask } from './claude-sdk-client';
+import { defaultModelClient, isModelChain, isProviderFailure, markProviderDown, providerDown } from './model-providers';
 import { getRoleDefinition } from './roles';
 import * as workspaceRepository from '../workspace/repository';
 import { groundEventDesign } from '../taste/client';
@@ -1319,6 +1320,44 @@ async function runModel(
   let totalCalls = 0;
   let finalResultRepairs = 0;
   const maxCalls = Math.min(MAX_TOOL_CALLS, definition.maxToolCalls);
+  /** One role tool call: schema check, then the handler, which only writes to staged state. */
+  async function runCall(name: string, input: unknown): Promise<{ content: string; isError: boolean }> {
+    const schema = schemaByName.get(name);
+    if (!schema) return { isError: true, content: 'This tool is unavailable to your role.' };
+    const invalid = validateSchema(schema, input);
+    if (invalid || !object(input)) return { isError: true, content: `Invalid tool input: ${invalid ?? 'expected an object'}.` };
+    try {
+      return { isError: false, content: safeJson(await toolHandler(name, input, context, state, fetcher, now), 9_000) };
+    } catch (error) {
+      return { isError: true, content: (error instanceof Error ? error.message : 'Tool failed.').slice(0, 600) };
+    }
+  }
+
+  if (drivesTask(client)) {
+    // The Claude Agent SDK runs the loop; every call still goes through runCall and the same budget.
+    const finalSchema = finalizerSpec(definition.tools)?.input_schema;
+    const firstMessage = messages[0].content;
+    const driven = await client.drive({
+      system: definition.system,
+      prompt: typeof firstMessage === 'string' ? firstMessage : safeJson(firstMessage, 14_000),
+      tools: definition.tools,
+      maxTurns: MAX_MODEL_ROUNDS + 2,
+      execute: async (name, input) => {
+        if (totalCalls >= maxCalls) return { isError: true, content: 'Not run: the tool budget for this task is used up. Call completeTask now with what you have staged and what still needs doing.' };
+        totalCalls += 1;
+        const outcome = await runCall(name, input);
+        const left = maxCalls - totalCalls;
+        const note = left <= 0 ? '\nYour tool budget is now used up. Call completeTask next.' : left <= 3 ? `\n${left} tool call${left === 1 ? '' : 's'} left in this task. Plan to finish with completeTask.` : '';
+        return { ...outcome, content: outcome.content + note };
+      },
+      finish: input => {
+        const invalid = finalSchema ? validateSchema(finalSchema, input) : 'missing schema';
+        return invalid ? `Invalid final result: ${invalid}. Call completeTask again. Use plain strings for every findings and blockers item; do not return objects or nested data.` : null;
+      },
+    });
+    return validateFinalResult(driven.final);
+  }
+
   for (let round = 0; round < MAX_MODEL_ROUNDS; round++) {
     const response = await client.createMessage({ system: definition.system, messages, tools: apiTools, toolChoice: { type: 'auto' } });
     const toolUses = response.content.filter((block): block is Extract<AnthropicContentBlock, { type: 'tool_use' }> => block.type === 'tool_use');
@@ -1349,7 +1388,6 @@ async function runModel(
     messages.push({ role: 'assistant', content: response.content });
     const results: AnthropicContentBlock[] = [];
     for (const [index, call] of toolUses.entries()) {
-      const schema = schemaByName.get(call.name);
       if (index >= allowed && call.name !== 'completeTask') {
         results.push({ type: 'tool_result', tool_use_id: call.id, is_error: true, content: 'Not run: the tool budget for this task is used up.' });
         continue;
@@ -1358,21 +1396,8 @@ async function runModel(
         results.push({ type: 'tool_result', tool_use_id: call.id, is_error: true, content: 'Call completeTask in a separate response after reviewing the other tool results.' });
         continue;
       }
-      if (!schema) {
-        results.push({ type: 'tool_result', tool_use_id: call.id, is_error: true, content: 'This tool is unavailable to your role.' });
-        continue;
-      }
-      const invalid = validateSchema(schema, call.input);
-      if (invalid || !object(call.input)) {
-        results.push({ type: 'tool_result', tool_use_id: call.id, is_error: true, content: `Invalid tool input: ${invalid ?? 'expected an object'}.` });
-        continue;
-      }
-      try {
-        const output = await toolHandler(call.name, call.input, context, state, fetcher, now);
-        results.push({ type: 'tool_result', tool_use_id: call.id, content: safeJson(output, 9_000) });
-      } catch (error) {
-        results.push({ type: 'tool_result', tool_use_id: call.id, is_error: true, content: (error instanceof Error ? error.message : 'Tool failed.').slice(0, 600) });
-      }
+      const outcome = await runCall(call.name, call.input);
+      results.push({ type: 'tool_result', tool_use_id: call.id, content: outcome.content, ...(outcome.isError ? { is_error: true } : {}) });
     }
     const left = maxCalls - totalCalls;
     if (left <= 0) results.push({ type: 'text', text: 'Your tool budget for this task is used up. Call completeTask now, on its own, with what you have staged and what still needs doing.' });
@@ -1518,17 +1543,35 @@ export async function executeClaimedTask(claim: ClaimedTask, dependencies: Agent
     project: claim.projectId ? store.readProjectState(claim.workspaceId, claim.projectId) : null,
     web: webTools(dependencies, claim.assignedRole),
   };
-  const client = dependencies.client ?? (openRouterEnabled() ? new OpenRouterModelClient() : new AnthropicModelClient());
+  const client = dependencies.client ?? defaultModelClient();
   const fetcher = dependencies.fetcher ?? fetch;
   const now = dependencies.now ?? (() => new Date());
   const role = context.task.assignedRole;
-  const state: StagedState = {
+  const freshState = (): StagedState => ({
     candidates: new Map(), catalogSearchResult: null, evidence: new Map(), fetchedSources: new Map(), sourceFetchAttempts: 0, claims: [], opportunityCreates: [],
     opportunityUpdate: null, draftRevision: null, nextTasks: [], outreachDrafts: [], replySummaries: [], toolEvents: [],
     stageAdvance: null, userQuestion: null, webPages: new Map(), extractions: new Map(), discoveries: [], fitScores: new Map(), qualifications: [], contactCandidates: new Map(), contacts: [], outbound: [], approvalRequests: [], replyLabels: [], suppressions: [], terms: [], campaignPlan: null, campaignAssets: new Map(), lumaEvents: [], report: null, preferenceChanges: { add: [], retire: [] },
-  };
+  });
+  let state = freshState();
   try {
-    const result = await runModel(context, state, client, fetcher, now);
+    // A provider-level failure (no login, no credits, an outage) reruns the task on the next
+    // provider from fresh staged state. Nothing was committed, so the rerun is safe.
+    const candidates = isModelChain(client) ? client.clients : [client];
+    let result: FinalResult | undefined;
+    for (const [index, candidate] of candidates.entries()) {
+      const last = index === candidates.length - 1;
+      if (!last && providerDown(candidate.model)) continue;
+      state = freshState();
+      try {
+        result = await runModel(context, state, candidate, fetcher, now);
+        break;
+      } catch (error) {
+        if (last || !isProviderFailure(error)) throw error;
+        markProviderDown(candidate.model);
+        console.warn(`Agent provider ${candidate.model} failed (${error instanceof Error ? error.message.slice(0, 200) : 'error'}); trying ${candidates[index + 1].model}.`);
+      }
+    }
+    if (!result) throw new Error('No agent model provider ran the task.');
     if (role === 'scout' && !state.toolEvents.some(event => event.kind === 'catalog_search')) throw new Error('Scout must perform a catalog search before completing the task.');
     if (role === 'producer' && hasMinimumProducerEvidence(context, state) && !state.draftRevision) throw new Error('There is enough evidence to prepare a private conditional concept; stage a draft revision.');
     if (role === 'partnerships') {
