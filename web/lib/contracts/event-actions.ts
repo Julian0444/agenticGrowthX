@@ -1,11 +1,20 @@
 /** Work a user can start on one specific event from its detail panel. The server picks the agent and its instructions. */
-export type EventActionId = 'verify' | 'qualify' | 'contacts' | 'outreach';
+export type EventActionId = 'verify' | 'qualify' | 'contacts' | 'outreach' | 'invitees' | 'invitations' | 'promote';
 
-export const EVENT_ACTIONS: ReadonlyArray<{ id: EventActionId; label: string; detail: string }> = [
-  { id: 'verify', label: 'Check the facts', detail: 'Web Scout re-reads the event\'s own pages and records what they say now.' },
-  { id: 'qualify', label: 'Score fit', detail: 'Qualifier computes fit against your brief and budget, and says why.' },
-  { id: 'contacts', label: 'Find contacts', detail: 'Prospector finds the organizer\'s sponsorship contacts on their own site.' },
-  { id: 'outreach', label: 'Draft outreach', detail: 'Partnerships drafts an email to a saved contact. It waits in Approvals.' },
+/** found: events you would sponsor or attend; host: your own event; both: either. */
+export type EventActionScope = 'found' | 'host' | 'both';
+
+export const EVENT_ACTIONS: ReadonlyArray<{ id: EventActionId; label: string; detail: string; scope: EventActionScope }> = [
+  { id: 'verify', label: 'Check the facts', detail: 'Web Scout re-reads the event\'s own pages and records what they say now.', scope: 'found' },
+  { id: 'qualify', label: 'Score fit', detail: 'Qualifier computes fit against your brief and budget, and says why.', scope: 'found' },
+  { id: 'contacts', label: 'Find sponsor contacts', detail: 'Prospector finds the organizer\'s sponsorship contacts on their own site.', scope: 'found' },
+  { id: 'outreach', label: 'Draft sponsor email', detail: 'Partnerships drafts an email to the organizer\'s saved contact. It waits in Approvals.', scope: 'found' },
+  { id: 'invitees', label: 'Find invitees', detail: 'Prospector finds communities, groups and newsletters whose audience fits, with the contact each publishes.', scope: 'both' },
+  { id: 'invitations', label: 'Draft invitations', detail: 'Partnerships writes an invitation to each saved invitee. Each one waits in Approvals.', scope: 'both' },
+  { id: 'promote', label: 'Plan promotion', detail: 'Campaign Launcher plans the posts and writes the copy. Each post waits in Approvals; nothing is posted.', scope: 'both' },
 ];
+
+export const actionsFor = (action: string): ReadonlyArray<(typeof EVENT_ACTIONS)[number]> =>
+  EVENT_ACTIONS.filter(item => item.scope === 'both' || (item.scope === 'host') === (action === 'host'));
 
 export const isEventAction = (value: unknown): value is EventActionId => EVENT_ACTIONS.some(item => item.id === value);

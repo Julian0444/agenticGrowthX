@@ -260,6 +260,23 @@ function fitForOpportunity(context: ClaimedAgentTask, opportunity: WorkspaceOppo
   return scoreFit({ event, brief: context.brief, budget: context.project?.project.budget ?? null });
 }
 
+/**
+ * What a campaign may state about an event. For an event the client hosts: the
+ * facts the user saved in its draft. For one it will sponsor or attend: the date
+ * and place recorded from the organizer's own page, attributed to that page.
+ */
+function campaignFacts(context: ClaimedAgentTask, opportunity: WorkspaceOpportunity): ConfirmedFacts | null {
+  if (opportunity.action === 'host') return confirmedFacts(context.workspaceId, opportunity.id);
+  const discoveredId = opportunity.evidenceIds.find(item => item.startsWith('discovered:'))?.slice('discovered:'.length);
+  const found = discoveredId ? listDiscoveredEvents(context.workspaceId).find(item => item.id === discoveredId) : undefined;
+  if (!found) return null;
+  return {
+    opportunityId: opportunity.id, draftVersion: 0, title: found.title, date: found.startsOn,
+    location: [found.venue, found.city].filter(Boolean).join(', ') || null, startTime: null, timezone: null,
+    description: `${found.title}, as announced by its organizer on ${new URL(found.url).host}.`, coverImageUrl: null, unconfirmed: { dates: [], venues: [] },
+  };
+}
+
 function webBudget(context: ClaimedAgentTask): { workspaceId: string; projectId: string | null } {
   return { workspaceId: context.workspaceId, projectId: context.project?.project.id ?? null };
 }
@@ -1149,8 +1166,9 @@ async function toolHandler(
       if (context.task.assignedRole !== 'campaign') throw new Error('Only Campaign Launcher reads campaign context.');
       const brand = context.store.readCompanyBrand(context.workspaceId);
       const hosted = context.opportunities.filter(item => item.action === 'host').slice(0, 6);
+      const assigned = context.opportunity && context.opportunity.action !== 'host' ? [context.opportunity] : [];
       return {
-        events: hosted.map(item => ({ opportunityId: item.id, title: item.title, state: item.state, facts: confirmedFacts(context.workspaceId, item.id) })),
+        events: [...assigned, ...hosted].map(item => ({ opportunityId: item.id, title: item.title, state: item.state, hostedByClient: item.action === 'host', facts: campaignFacts(context, item) })),
         brandVoice: brand?.analysis ? { summary: brand.analysis.summary, audience: brand.analysis.audience, avoid: brand.analysis.avoid } : null,
         campaigns: listCampaigns(context.workspaceId, { projectId: context.project?.project.id ?? null }).map(item => ({ id: item.id, opportunityId: item.opportunityId, name: item.name, eventDate: item.eventDate, assets: item.assets.map(asset => ({ slot: asset.slotKey, status: asset.status })) })),
         note: 'Only facts.date and facts.location are confirmed. Everything under unconfirmed must not appear in copy.',
@@ -1159,10 +1177,11 @@ async function toolHandler(
     case 'planCampaign': {
       if (context.task.assignedRole !== 'campaign') throw new Error('Only Campaign Launcher plans campaigns.');
       const opportunity = checkOpportunity(context, args.opportunityId);
-      if (opportunity.action !== 'host') throw new Error('Campaigns promote an event the client hosts; this opportunity is not one.');
-      const facts = confirmedFacts(context.workspaceId, opportunity.id);
-      if (!facts) throw new Error('This event has no draft yet. Ask Producer to draft it first.');
-      if (!facts.date) throw new Error(`The event date is not confirmed${facts.unconfirmed.dates.length ? ` (${facts.unconfirmed.dates.join(', ')} is only proposed)` : ''}. The user must confirm it in the event draft before a campaign is dated.`);
+      const facts = campaignFacts(context, opportunity);
+      if (!facts) throw new Error(opportunity.action === 'host' ? 'This event has no draft yet. Ask Producer to draft it first.' : 'This event has no record from its own page yet. Run Check the facts on it first.');
+      if (!facts.date) throw new Error(opportunity.action === 'host'
+        ? `The event date is not confirmed${facts.unconfirmed.dates.length ? ` (${facts.unconfirmed.dates.join(', ')} is only proposed)` : ''}. The user must confirm it in the event draft before a campaign is dated.`
+        : 'The organizer\'s page does not give a date yet, so the campaign cannot be dated.');
       const channels = (Array.isArray(args.channels) ? args.channels : []).filter((item): item is CampaignChannel => CAMPAIGN_CHANNELS.includes(item as CampaignChannel));
       const { slots, skipped } = buildCalendar(facts.date, channels, now());
       if (!slots.length) throw new Error('Every slot for these channels is already in the past.');

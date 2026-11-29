@@ -1,5 +1,5 @@
 import type { WorkspaceAgentRole } from '../../contracts/agent-workspace';
-import type { EventActionId } from '../../contracts/event-actions';
+import { EVENT_ACTIONS, type EventActionId } from '../../contracts/event-actions';
 import { listDiscoveredEvents } from '../discovery/store';
 import { createRun, readProjectState, readWorkspaceSnapshot, WorkspaceNotFound } from '../workspace/repository';
 
@@ -9,7 +9,7 @@ import { createRun, readProjectState, readWorkspaceSnapshot, WorkspaceNotFound }
 // project's current stage allows that agent; otherwise it runs for the
 // workspace, since opportunities are shared across projects.
 
-const ROLES: Record<EventActionId, WorkspaceAgentRole> = { verify: 'web_scout', qualify: 'qualifier', contacts: 'prospector', outreach: 'partnerships' };
+const ROLES: Record<EventActionId, WorkspaceAgentRole> = { verify: 'web_scout', qualify: 'qualifier', contacts: 'prospector', outreach: 'partnerships', invitees: 'prospector', invitations: 'partnerships', promote: 'campaign' };
 
 function objective(action: EventActionId, title: string, opportunityId: string, url: string | null): string {
   const page = url ? ` starting from ${url}` : '';
@@ -18,13 +18,18 @@ function objective(action: EventActionId, title: string, opportunityId: string, 
     case 'qualify': return `Score fit for "${title}" (opportunity ${opportunityId}) with scoreFit, then save the qualification with saveQualification: the action, the state and plain reasons. Keep unknown costs unknown and do not predict results.`;
     case 'contacts': return `Find sponsorship contacts for "${title}" (opportunity ${opportunityId})${page}: role inboxes on the organizer's own site first, each saved with its source page and consent basis. Save at most three. Do not draft or send anything.`;
     case 'outreach': return `Draft a short, private sponsorship inquiry for "${title}" (opportunity ${opportunityId}) to the best saved contact for it, and request approval. Keep prices and availability unconfirmed. If no contact is saved for it, report that as the blocker.`;
+    case 'invitees': return `Find invitees for "${title}" (opportunity ${opportunityId}): communities, meetup groups, newsletters, university clubs and companies whose audience fits the brief and this event. For each, fetch its own site and save the contact it publishes there with findOrgContacts and saveContact (opportunityId ${opportunityId}), a role inbox first. Never collect individual attendees' addresses. Save at most five. Do not draft or send anything.`;
+    case 'invitations': return `Invite the saved invitees to "${title}" (opportunity ${opportunityId}): use readContacts, and for each contact saved for this event that is not the event's own organizer, draftOutreach a short invitation: what the event is, who it is for, the date and place only as recorded, and one clear ask. Each draft becomes an approval request; nothing is sent. If no invitee is saved, report that as the blocker.`;
+    case 'promote': return `Plan the promotion for "${title}" (opportunity ${opportunityId}): readCampaignContext, planCampaign for this event with the channels that fit its audience, then draftAsset for each slot and requestApproval for each. Use only the date and place the context marks as confirmed. Nothing is posted.`;
   }
 }
 
 export function startEventAction(workspaceId: string, input: { action: EventActionId; opportunityId: string; projectId?: string | null; idempotencyKey?: string }) {
   const opportunity = readWorkspaceSnapshot(workspaceId).opportunities.find(item => item.id === input.opportunityId);
   if (!opportunity) throw new WorkspaceNotFound('Opportunity was not found in this workspace.');
-  if (opportunity.action === 'host') throw new TypeError('These actions are for events you would sponsor or attend, not your own event.');
+  const spec = EVENT_ACTIONS.find(item => item.id === input.action)!;
+  if (spec.scope === 'found' && opportunity.action === 'host') throw new TypeError(`${spec.label} is for events you would sponsor or attend, not your own event.`);
+  if (spec.scope === 'host' && opportunity.action !== 'host') throw new TypeError(`${spec.label} is for your own event.`);
   const role = ROLES[input.action];
   const discoveredId = opportunity.evidenceIds.find(item => item.startsWith('discovered:'))?.slice('discovered:'.length);
   const url = discoveredId ? listDiscoveredEvents(workspaceId).find(item => item.id === discoveredId)?.url ?? null
