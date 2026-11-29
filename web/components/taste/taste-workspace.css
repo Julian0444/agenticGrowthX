@@ -101,3 +101,13 @@
 .tg-event-actions{margin-top:14px;padding-top:12px;border-top:1px solid #ececf1}
 .tg-event-actions>div{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px}
 .tg-event-actions button{font-size:12px!important;padding:8px 10px;justify-content:center}
+
+.tg-event-results{margin-top:16px;padding-top:12px;border-top:1px solid #ececf1}
+.tg-event-results h4{display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:12px;margin:12px 0 6px;color:#24252b}
+.tg-event-results ul{list-style:none;margin:0;padding:0;display:grid;gap:6px}
+.tg-event-results li{display:grid;gap:2px;padding:8px 10px;border:1px solid #ececf1;border-radius:8px;font-size:12px}
+.tg-event-results li span,.tg-event-results li em{color:#6b6f7b;font-style:normal}
+.tg-event-results li a{color:#5b5bd6;font-size:11px}
+.tg-event-results .tg-link{background:none;border:0;padding:0;color:#5b5bd6;font-size:11px;cursor:pointer}
+.tg-event-calendar li{grid-template-columns:92px 64px 1fr auto;align-items:center}
+@media(max-width:720px){.tg-event-calendar li{grid-template-columns:1fr 1fr}}

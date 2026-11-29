@@ -9,6 +9,7 @@ import type { AnthropicModelClient, AnthropicResponse } from '../lib/server/agen
 import { extractEvent } from '../lib/server/discovery/extract';
 import { recordObservation } from '../lib/server/discovery/store';
 import { listCampaigns } from '../lib/server/campaigns/store';
+import { readEventResults } from '../lib/server/pipeline/event-results';
 import type { ResearchBrief } from '../lib/contracts/event-gtm';
 import { isEventAction } from '../lib/contracts/event-actions';
 import { startEventAction } from '../lib/server/pipeline/event-actions';
@@ -99,4 +100,9 @@ test('a found event can be promoted, dated from its organizer\'s page', async (t
   const [campaign] = listCampaigns(workspaceId, { opportunityId: opportunity.id });
   assert.equal(campaign.eventDate, '2027-05-04');
   assert.equal(campaign.eventLocation, 'San Francisco');
+  // The event's panel shows the campaign; work started from a button reports back without a Lead review queued after it.
+  const panel = readEventResults(workspaceId, opportunity.id);
+  assert.deepEqual(panel.campaigns.map(item => ({ name: item.name, date: item.eventDate })), [{ name: 'Meet us at fnIRL', date: '2027-05-04' }]);
+  assert.ok(panel.campaigns[0].slots.length > 0);
+  assert.equal(database().prepare(`SELECT count(*) AS n FROM tasks WHERE workspace_id = ? AND assigned_role = 'lead' AND status = 'queued'`).get(workspaceId)!.n, 0);
 });

@@ -81,6 +81,8 @@ export interface CreateRunInput {
   idempotencyKey?: string;
   objective?: string;
   initialRole?: WorkspaceAgentRole;
+  /** Extra references on the first task, e.g. 'request:event-action' for work the user asked for directly. */
+  extraInputRefs?: string[];
 }
 
 export interface CreateOpportunityInput {
@@ -543,7 +545,7 @@ export function createRun(workspaceId: string, input: CreateRunInput): { run: Ag
     const task = insertTask(workspaceId, {
       runId, opportunityId: input.opportunityId ?? null, assignedRole: input.initialRole ?? 'lead',
       objective: input.objective ?? 'Review the confirmed brief, research relevant opportunities, and choose the next useful action.',
-      inputRefs: [`brief:${briefVersion}`], idempotencyKey: `initial:${key}`,
+      inputRefs: [`brief:${briefVersion}`, ...(input.extraInputRefs ?? []).slice(0, 4)], idempotencyKey: `initial:${key}`,
     });
     insertEvent(workspaceId, { runId, opportunityId: input.opportunityId ?? null, role: 'system', kind: 'run.created', message: 'Agent run queued from the latest brief.', metadata: { briefVersion, simulated: false } });
     const record = row<Record<string, unknown>>(db().prepare('SELECT * FROM runs WHERE id = ?').get(runId));

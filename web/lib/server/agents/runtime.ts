@@ -183,7 +183,7 @@ const MAX_CANDIDATES = 3;
 const MAX_SAVED_OPPORTUNITIES = 3;
 // Producer builds the full experience; Scout inspects up to three candidates.
 // Lead and Partnerships retain lower role-specific limits.
-const MAX_TOOL_CALLS = 20;
+const MAX_TOOL_CALLS = 30;
 // A three-candidate Scout run can need up to ten serial model turns (search,
 // inspect/save each candidate, stage the Lead follow-up, and finalize).
 const MAX_MODEL_ROUNDS = 12;
@@ -272,10 +272,12 @@ function campaignFacts(context: ClaimedAgentTask, opportunity: WorkspaceOpportun
   if (!found) return null;
   return {
     opportunityId: opportunity.id, draftVersion: 0, title: found.title, date: found.startsOn,
-    location: [found.venue, found.city].filter(Boolean).join(', ') || null, startTime: null, timezone: null,
+    location: [...new Set([found.venue, found.city].filter(Boolean))].join(', ') || null, startTime: null, timezone: null,
     description: `${found.title}, as announced by its organizer on ${new URL(found.url).host}.`, coverImageUrl: null, unconfirmed: { dates: [], venues: [] },
   };
 }
+
+export const EVENT_ACTION_REF = 'request:event-action';
 
 function webBudget(context: ClaimedAgentTask): { workspaceId: string; projectId: string | null } {
   return { workspaceId: context.workspaceId, projectId: context.project?.project.id ?? null };
@@ -1447,6 +1449,8 @@ function runStatus(context: ClaimedAgentTask, result: FinalResult, nextTasks: St
 }
 
 function ensureRoleFollowup(context: ClaimedAgentTask, state: StagedState): void {
+  // Work the user started on one event from its panel reports back to them; no Lead review is queued.
+  if (context.task.inputRefs.includes(EVENT_ACTION_REF)) return;
   const hasQueuedLead = context.tasks.some(task => task.id !== context.task.id && task.assignedRole === 'lead'
     && (task.status === 'queued' || task.status === 'running'))
     || state.nextTasks.some(task => task.assignedRole === 'lead');
