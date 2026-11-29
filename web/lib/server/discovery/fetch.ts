@@ -9,7 +9,8 @@ import { assertSourceAccess } from './sources';
 // Moved out of the agent runtime so Catalog Scout, Web Scout and the renderer
 // share the same rules.
 
-export const MAX_FETCH_BYTES = 192 * 1024;
+// Modern pages often carry 0.3–1 MB of inline styles and scripts; only MAX_PAGE_TEXT characters of readable text are kept.
+export const MAX_FETCH_BYTES = 2 * 1024 * 1024;
 export const FETCH_TIMEOUT_MS = 8_000;
 export const MAX_PAGE_TEXT = 12_000;
 
