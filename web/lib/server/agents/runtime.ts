@@ -17,7 +17,7 @@ import type { EventDesignBrief } from '../../contracts/company-brand';
 import type { ExitCriterionResult, ProjectState } from '../../contracts/project';
 import { PLAYBOOK_EXIT_CRITERIA } from '../pipeline/playbooks';
 import { ToolBudgetExhausted } from '../discovery/budget';
-import { htmlToText, safeFetchPage, type Resolver } from '../discovery/fetch';
+import { safeFetchPage, htmlToText, type Resolver } from '../discovery/fetch';
 import { findSameEvent } from '../discovery/dedupe';
 import { extractEvent, type EventExtraction } from '../discovery/extract';
 import { parseFeed } from '../discovery/feeds';
