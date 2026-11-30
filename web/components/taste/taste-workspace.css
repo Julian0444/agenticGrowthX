@@ -206,3 +206,19 @@ button[data-working=true]{color:#3f3ab8!important;border-color:#c9cbf3!important
 .tg-agent-panel-note{font-size:10px;color:#a3a8b4;margin:6px 0 0}
 .tg-prompt-dock .tg-agent-bar .tg-agent-chip[aria-expanded=true]{border-color:#5b5bd6!important}
 .tg-agent-queued{white-space:nowrap}
+/* Questions from the team, answered with a click. */
+.tg-questions{display:grid;gap:8px;margin-bottom:8px}
+.tg-question{background:#fffaf0;border:1px solid #f0c36d;border-radius:14px;padding:12px 14px;box-shadow:0 10px 30px #6b4b0f1f}
+.tg-question header{display:flex;align-items:center;gap:9px}
+.tg-question header img{border-radius:50%;object-fit:cover}
+.tg-question header strong{display:block;font-size:12px;color:#5f4a1d}
+.tg-question header small{font-size:10px;color:#a0844d}
+.tg-question>p{font-size:13px;line-height:1.55;color:#3c3424;margin:8px 0 10px}
+.tg-question-options{display:flex;flex-wrap:wrap;gap:7px;margin-bottom:9px}
+.tg-question-options button{font-size:12px!important;padding:7px 11px!important;border-color:#e7cf9c!important;background:#fff!important}
+.tg-question-options button:hover{border-color:#c79a3a!important}
+.tg-question-own{display:flex;gap:7px}
+.tg-question-own input{flex:1;min-width:0;font-size:12px;padding:7px 10px;border:1px solid #e7cf9c;border-radius:8px;background:#fff}
+.tg-question-own button{font-size:12px!important;padding:7px 12px!important}
+.tg-question-error{font-size:11px;color:#b42318;margin:6px 0 0}
+.tg-questions-more{font-size:11px;color:#a0844d;margin:0;text-align:center}

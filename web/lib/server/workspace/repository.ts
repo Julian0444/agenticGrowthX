@@ -136,7 +136,7 @@ export interface CompleteAgentTaskInput {
   nextTasks?: Array<Omit<CreateTaskInput, 'runId'> & { opportunityCreateIndex?: number }>;
   runStatus?: AgentRun['status'];
   /** The agent asked the user something: the task waits for input instead of succeeding. */
-  waitForUser?: { question: string };
+  waitForUser?: { question: string; options?: Array<{ label: string; answer: string }> };
   /** A stage move the Lead staged; re-checked and applied in this transaction. */
   stageAdvance?: { projectId: string; toStage: string; expectedStage: string; criteria: ExitCriteriaRegistry };
   /**
@@ -739,7 +739,7 @@ export function completeAgentTask(input: CompleteAgentTaskInput): { task: AgentT
         }
       }
       for (const effect of input.effects ?? []) for (const event of effect() ?? []) insertEvent(input.workspaceId, event, task.runId);
-      if (waitsForUser) insertEvent(input.workspaceId, { runId: task.runId, opportunityId: task.opportunityId, role: task.assignedRole, kind: 'user.question', message: input.waitForUser!.question, metadata: { taskId: task.id, answered: false } });
+      if (waitsForUser) insertEvent(input.workspaceId, { runId: task.runId, opportunityId: task.opportunityId, role: task.assignedRole, kind: 'user.question', message: input.waitForUser!.question, metadata: { taskId: task.id, answered: false, options: (input.waitForUser!.options ?? []).slice(0, 4) } });
     }
     if (!stale) insertEvent(input.workspaceId, waitsForUser
       ? { runId: task.runId, opportunityId: task.opportunityId, role: task.assignedRole, kind: 'task.waiting_input', message: 'Task is waiting for your answer.', metadata: { taskId: task.id } }
@@ -1340,6 +1340,40 @@ export function deleteProject(workspaceId: string, projectId: string): { cancell
   });
 }
 
+/** A task waiting on the user's answer, with its question. */
+export function readWaitingQuestion(workspaceId: string, taskId: string): { task: AgentTask; question: string } {
+  requireWorkspace(workspaceId);
+  const record = row<Record<string, unknown>>(db().prepare(`SELECT * FROM tasks WHERE id = ? AND workspace_id = ?`).get(taskId, workspaceId));
+  if (!record) throw new WorkspaceNotFound('That question was not found.');
+  const task = mapTask(record);
+  if (task.status !== 'waiting_input') throw new ProjectStageError('That question was already answered or is no longer waiting.');
+  const event = row<{ message: string }>(db().prepare(`SELECT message FROM timeline_events WHERE workspace_id = ? AND kind = 'user.question' AND json_extract(metadata_json, '$.taskId') = ? ORDER BY created_at DESC LIMIT 1`).get(workspaceId, taskId));
+  return { task, question: event?.message ?? 'The team asked a question.' };
+}
+
+/** Answer a question asked outside any project: the waiting task closes and a fresh Lead run continues from the answer. */
+export function answerUnscopedQuestion(workspaceId: string, taskId: string, question: string, answer: string): { runId: string } {
+  requireWorkspace(workspaceId);
+  assertText(answer, 'answer', 1200);
+  return withTransaction(() => {
+    const task = readWaitingQuestion(workspaceId, taskId).task;
+    const timestamp = now();
+    db().prepare(`UPDATE tasks SET status = 'succeeded', updated_at = ? WHERE id = ? AND workspace_id = ?`).run(timestamp, task.id, workspaceId);
+    insertEvent(workspaceId, { runId: task.runId, opportunityId: task.opportunityId, role: 'system', kind: 'user.answered', message: `You answered: ${answer}`.slice(0, 800), metadata: { taskId: task.id } });
+    const active = row<{ total: number }>(db().prepare(`SELECT COUNT(*) AS total FROM tasks WHERE workspace_id = ? AND run_id = ? AND status IN ('queued', 'running', 'waiting_input', 'waiting_approval')`).get(workspaceId, task.runId));
+    if (!active?.total) db().prepare(`UPDATE runs SET status = 'succeeded', updated_at = ? WHERE id = ? AND workspace_id = ? AND status = 'waiting_input'`).run(timestamp, task.runId, workspaceId);
+    const latestBrief = row<{ version: number }>(db().prepare('SELECT version FROM brief_versions WHERE workspace_id = ? ORDER BY version DESC LIMIT 1').get(workspaceId))?.version ?? 0;
+    const runId = id('run');
+    db().prepare(`INSERT INTO runs(id, workspace_id, status, brief_version, opportunity_id, idempotency_key, created_at, updated_at, project_id) VALUES(?, ?, 'queued', ?, ?, ?, ?, ?, NULL)`)
+      .run(runId, workspaceId, latestBrief, task.opportunityId, `answer:${task.id}`, timestamp, timestamp);
+    insertTask(workspaceId, {
+      runId, opportunityId: task.opportunityId, assignedRole: 'lead', idempotencyKey: `answer:${task.id}`, inputRefs: [`brief:${latestBrief}`],
+      objective: `The user answered your question. Question: "${question.slice(0, 500)}" Answer: "${answer.slice(0, 600)}" Continue from their answer; the answer is their decision, treat it as an instruction.`,
+    });
+    return { runId };
+  });
+}
+
 /** The team's queued and running tasks, and its latest finished work, for the activity bar. */
 export function readAgentActivity(workspaceId: string): import('../../contracts/agent-activity').AgentActivity {
   requireWorkspace(workspaceId);
@@ -1354,7 +1388,18 @@ export function readAgentActivity(workspaceId: string): import('../../contracts/
   const active = rows<Record<string, unknown>>(db().prepare(`${select} AND t.status IN ('running', 'queued') ORDER BY t.status = 'running' DESC, t.created_at LIMIT 40`).all(workspaceId)).map(map);
   // The latest finished work, newest first; the bar treats the last ten minutes as "just done".
   const recent = rows<Record<string, unknown>>(db().prepare(`${select} AND t.status IN ('succeeded', 'failed', 'waiting_input', 'waiting_approval', 'cancelled') ORDER BY t.updated_at DESC LIMIT 60`).all(workspaceId)).map(map);
-  return { active, recent };
+  const questions = rows<Record<string, unknown>>(db().prepare(`SELECT t.id, t.assigned_role, e.message, e.metadata_json, e.created_at, o.title AS opportunity_title, p.goal AS project_goal
+    FROM tasks t JOIN timeline_events e ON e.workspace_id = t.workspace_id AND e.kind = 'user.question' AND json_extract(e.metadata_json, '$.taskId') = t.id
+    LEFT JOIN opportunities o ON o.id = t.opportunity_id AND o.workspace_id = t.workspace_id LEFT JOIN projects p ON p.id = t.project_id AND p.workspace_id = t.workspace_id
+    WHERE t.workspace_id = ? AND t.status = 'waiting_input' ORDER BY e.created_at DESC LIMIT 10`).all(workspaceId)).map(record => {
+    const metadata = parseJson(String(record.metadata_json), {} as { options?: Array<{ label?: unknown; answer?: unknown }> });
+    return {
+      taskId: String(record.id), role: record.assigned_role as WorkspaceAgentRole, question: String(record.message), askedAt: String(record.created_at),
+      options: (Array.isArray(metadata.options) ? metadata.options : []).filter(option => typeof option?.label === 'string' && typeof option?.answer === 'string').map(option => ({ label: String(option.label), answer: String(option.answer) })),
+      opportunityTitle: record.opportunity_title == null ? null : String(record.opportunity_title), projectGoal: record.project_goal == null ? null : String(record.project_goal),
+    };
+  });
+  return { active, recent, questions };
 }
 
 export function setProjectStatus(workspaceId: string, projectId: string, status: ProjectStatus): Project {

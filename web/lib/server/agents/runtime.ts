@@ -149,6 +149,7 @@ interface StagedState {
   stageAdvance: { toStage: string; expectedStage: string } | null;
   /** A question for the user; the task then waits for input. */
   userQuestion: string | null;
+  userOptions: Array<{ label: string; answer: string }>;
   /** Pages Web Scout fetched or rendered, by URL. Bodies are untrusted data. */
   webPages: Map<string, { body: string; text: string; url: string; fetchedAt: string; via: 'fetch' | 'render' }>;
   extractions: Map<string, EventExtraction>;
@@ -978,6 +979,7 @@ async function toolHandler(
       const question = String(args.question ?? '').trim();
       if (question.length < 10 || question.length > 600) throw new Error('Ask a clear question of 10-600 characters.');
       state.userQuestion = question;
+      state.userOptions = (Array.isArray(args.options) ? args.options : []).slice(0, 4).map(option => ({ label: String((option as { label: unknown }).label).trim().slice(0, 60), answer: String((option as { answer: unknown }).answer).trim().slice(0, 400) })).filter(option => option.label && option.answer);
       return { staged: true, waitingForUser: true, note: 'After you finish, this task waits for the user. Do not stage other work.' };
     }
     case 'findOrgContacts': {
@@ -1601,7 +1603,7 @@ export async function executeClaimedTask(claim: ClaimedTask, dependencies: Agent
   const freshState = (): StagedState => ({
     candidates: new Map(), catalogSearchResult: null, evidence: new Map(), fetchedSources: new Map(), sourceFetchAttempts: 0, claims: [], opportunityCreates: [],
     opportunityUpdate: null, draftRevision: null, nextTasks: [], outreachDrafts: [], replySummaries: [], toolEvents: [],
-    stageAdvance: null, userQuestion: null, webPages: new Map(), extractions: new Map(), discoveries: [], fitScores: new Map(), qualifications: [], contactCandidates: new Map(), contacts: [], outbound: [], approvalRequests: [], replyLabels: [], suppressions: [], terms: [], campaignPlan: null, campaignAssets: new Map(), lumaEvents: [], report: null, preferenceChanges: { add: [], retire: [] },
+    stageAdvance: null, userQuestion: null, userOptions: [], webPages: new Map(), extractions: new Map(), discoveries: [], fitScores: new Map(), qualifications: [], contactCandidates: new Map(), contacts: [], outbound: [], approvalRequests: [], replyLabels: [], suppressions: [], terms: [], campaignPlan: null, campaignAssets: new Map(), lumaEvents: [], report: null, preferenceChanges: { add: [], retire: [] },
   });
   let state = freshState();
   try {
@@ -1671,7 +1673,7 @@ export async function executeClaimedTask(claim: ClaimedTask, dependencies: Agent
         ...(task.opportunityCreateIndex == null ? {} : { opportunityCreateIndex: task.opportunityCreateIndex }),
       })),
       runStatus: runStatus(context, result, state.nextTasks, state.userQuestion),
-      waitForUser: state.userQuestion ? { question: state.userQuestion } : undefined,
+      waitForUser: state.userQuestion ? { question: state.userQuestion, options: state.userOptions } : undefined,
       effects: [...(discoveryEffects(context, state) ?? []), ...contactEffects(context, state), ...outreachEffects(context, state, now()), ...campaignEffects(context, state, now()), ...lumaEffects(context, state, now()), ...learningEffects(context, state)],
       stageAdvance: state.stageAdvance && context.project
         ? { ...state.stageAdvance, projectId: context.project.project.id, criteria: PLAYBOOK_EXIT_CRITERIA } : undefined,

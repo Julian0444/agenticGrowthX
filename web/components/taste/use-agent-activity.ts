@@ -5,7 +5,7 @@ import type { AgentActivity } from '@/lib/contracts/agent-activity';
 
 /** The team's live activity: polled every 3 seconds while anything is queued or running, every 8 when idle. */
 export function useAgentActivity(enabled: boolean): AgentActivity {
-  const [activity, setActivity] = useState<AgentActivity>({ active: [], recent: [] });
+  const [activity, setActivity] = useState<AgentActivity>({ active: [], recent: [], questions: [] });
   const busy = activity.active.length > 0;
   useEffect(() => {
     if (!enabled) return;

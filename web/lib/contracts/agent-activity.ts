@@ -13,10 +13,22 @@ export interface AgentActivityItem {
   updatedAt: string;
 }
 
-/** What the team is doing now, and its latest finished work (newest first). */
+/** A question an agent is waiting on, with the answers it offers as buttons. */
+export interface AgentQuestion {
+  taskId: string;
+  role: WorkspaceAgentRole;
+  question: string;
+  options: Array<{ label: string; answer: string }>;
+  opportunityTitle: string | null;
+  projectGoal: string | null;
+  askedAt: string;
+}
+
+/** What the team is doing now, its latest finished work (newest first), and what it is waiting for you to answer. */
 export interface AgentActivity {
   active: AgentActivityItem[];
   recent: AgentActivityItem[];
+  questions: AgentQuestion[];
 }
 
 /** The four people on the team and the agent jobs each covers. */
