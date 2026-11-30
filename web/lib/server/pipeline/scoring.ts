@@ -162,6 +162,14 @@ export function scoreFit(input: { event: FitEvent; brief: ResearchBrief | null; 
   if (dimensions.dateWindow === null) notes.push('Date fit is unknown: the event date or the brief window is missing.');
   notes.push(cost.detail);
   let score = weightedScore(dimensions, FIT_WEIGHTS);
+  // Missing audience, location or date data pulls the score toward a neutral 50, so an event that is
+  // mostly unknown cannot outrank well-documented ones. Cost is left out: it is rarely published.
+  const informative = (Object.keys(FIT_WEIGHTS) as FitDimension[]).filter(key => key !== 'cost');
+  const knownShare = informative.reduce((sum, key) => sum + (dimensions[key] === null ? 0 : FIT_WEIGHTS[key]), 0) / informative.reduce((sum, key) => sum + FIT_WEIGHTS[key], 0);
+  if (knownShare < 1) {
+    score = Math.round(50 + (score - 50) * knownShare);
+    notes.push(`Only part of the audience, location and date data is known, so the score is pulled toward 50.`);
+  }
   // A known cost over budget also caps the rank, so it cannot stay on a shortlist by other strengths alone.
   if (cost.status === 'over_budget') score = Math.min(score, 55);
   return { score, coverage: Math.round(activeWeightFraction(dimensions, FIT_WEIGHTS) * 100) / 100, dimensions, cost, notes, disclaimer: FIT_DISCLAIMER };

@@ -204,7 +204,7 @@ interface TaskLimits {
 }
 
 const ROLE_NAMES: Record<WorkspaceAgentRole, string> = { lead: 'Lead', scout: 'Scout', web_scout: 'Web Scout', qualifier: 'Qualifier', prospector: 'Prospector', partnerships: 'Partnerships', producer: 'Producer', campaign: 'Campaign Launcher', analyst: 'Analyst' };
-const MAX_QUALIFICATIONS = 5;
+const MAX_QUALIFICATIONS = 12;
 const MAX_CONTACTS = 5;
 const MAX_OUTBOUND = 8;
 const DAY_MS = 86_400_000;
