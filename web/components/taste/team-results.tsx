@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { actionsFor, type EventActionId } from '@/lib/contracts/event-actions';
+import { ACTION_ROLE, actionsFor, type EventActionId } from '@/lib/contracts/event-actions';
 import { formatEventDates, MatchBadge, originLabel } from '@/components/taste/event-card';
 import { EventResultsView } from '@/components/taste/event-results';
 import type { EventFacts } from '@/lib/events/event-facts';
@@ -59,13 +59,14 @@ const experienceSections = [
 function exportText(fields: EventDraftFields, short = false) {
   return `${fields.title}\n\n${fields.description}\n\nFor: ${fields.audience}\n${fields.date || 'Date to confirm'}\n${fields.location || 'Venue to confirm'}${short ? '' : `\n\n${fields.agenda}`}\n\nProposed event. Details need confirmation before publishing.`;
 }
-export function TeamDetails({ opportunity, draft, brand, previewUrl, outreach, onSave, onAsk, onAction, onOpenApprovals }: {
+export function TeamDetails({ opportunity, draft, brand, previewUrl, outreach, onSave, onAsk, onAction, onOpenApprovals, activeRoles = [] }: {
   opportunity: WorkspaceOpportunity; draft?: EventDraftRecord; brand: CompanyBrand | null; previewUrl?: string; outreach?: string;
   onSave: (record: EventDraftRecord, fields: EventDraftFields) => Promise<void>;
   onAsk: (objective: string, opportunityId: string) => Promise<void>;
   /** Start one agent on this event: check facts, score fit, find contacts or draft outreach. */
   onAction?: (action: EventActionId, opportunityId: string) => Promise<void>;
   onOpenApprovals?: () => void;
+  activeRoles?: readonly string[];
 }) {
   const [fields, setFields] = useState(draft?.fields);
   const [status, setStatus] = useState('');
@@ -136,6 +137,9 @@ export function TeamDetails({ opportunity, draft, brand, previewUrl, outreach, o
       {section === 'Share' && <>{fields ? <><div className="tg-landing-option"><div><span className="tg-overline">Your own page</span><h3>A landing with Taste.</h3><p>Your identity, your invitation.</p></div>{pageUrl ? <a className="tg-primary" href={pageUrl} target="_blank" rel="noreferrer">Open landing</a> : <button className="tg-primary" disabled={busy} onClick={design}>{busy ? 'Preparing…' : 'Create landing'}</button>}</div>{pageUrl && <><button className="tg-secondary tg-full" disabled={busy} onClick={share}>Create share link</button><p className="tg-note">A read-only invitation. Production notes and budgets stay private.</p>{shareUrl && <div className="tg-share-link"><input readOnly value={shareUrl} aria-label="Shareable event link" onFocus={e => e.target.select()}/><a className="tg-secondary" href={shareUrl} target="_blank" rel="noreferrer">Open</a></div>}</>}{pageUrl && <button className="tg-text-button" disabled={busy} onClick={design}>{busy ? 'Updating…' : 'Update landing from draft'}</button>}<h3>Take it to your event platform</h3><div className="tg-publish-options">{['Luma', 'Eventbrite', 'Partiful'].map(destination => <button key={destination} onClick={() => copy(destination)}><span>{destination}</span><small>Copy event details</small><Copy size={15}/></button>)}</div><p className="tg-note">Ready to paste into your account. Review the details before publishing.</p><button className="tg-secondary" onClick={download}><Download size={14}/>Download full brief</button></> : <>{outreach ? <><h3>Organizer inquiry</h3><p className="tg-muted">A private draft, ready for your review.</p><pre className="tg-outreach">{outreach}</pre><button className="tg-secondary" onClick={() => void navigator.clipboard.writeText(outreach).then(() => setStatus('Inquiry copied.')).catch(() => setStatus('Select the text to copy it.'))}><Copy size={14}/>Copy inquiry</button></> : <p className="tg-muted">Ask your team to prepare a partnership approach.</p>}</>}</>}
     </div>
   </div>
-    {onAction && <footer className="tg-event-sheet-actions"><div>{actionsFor(opportunity.action).map(item => <button key={item.id} type="button" className="tg-secondary" disabled={busy} title={item.detail} onClick={() => act(item.id, item.label)}>{item.label}</button>)}</div></footer>}
+    {onAction && <footer className="tg-event-sheet-actions"><div>{actionsFor(opportunity.action).map(item => {
+      const working = activeRoles.includes(ACTION_ROLE[item.id]);
+      return <button key={item.id} type="button" className="tg-secondary" data-working={working} disabled={busy || working} title={working ? 'An agent is already working on this for this event.' : item.detail} onClick={() => act(item.id, item.label)}>{working ? <><span className="tg-spinner" aria-hidden="true" />Working…</> : item.label}</button>;
+    })}</div></footer>}
   </div>;
 }

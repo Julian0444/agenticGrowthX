@@ -1,5 +1,5 @@
 import type { WorkspaceAgentRole } from '../../contracts/agent-workspace';
-import { EVENT_ACTIONS, type EventActionId } from '../../contracts/event-actions';
+import { ACTION_ROLE, EVENT_ACTIONS, type EventActionId } from '../../contracts/event-actions';
 import { listDiscoveredEvents } from '../discovery/store';
 import { createRun, readProjectState, readWorkspaceSnapshot, WorkspaceNotFound } from '../workspace/repository';
 
@@ -9,7 +9,7 @@ import { createRun, readProjectState, readWorkspaceSnapshot, WorkspaceNotFound }
 // project's current stage allows that agent; otherwise it runs for the
 // workspace, since opportunities are shared across projects.
 
-const ROLES: Record<EventActionId, WorkspaceAgentRole> = { verify: 'web_scout', qualify: 'qualifier', contacts: 'prospector', outreach: 'partnerships', invitees: 'prospector', invitations: 'partnerships', promote: 'campaign' };
+const ROLES: Record<EventActionId, WorkspaceAgentRole> = ACTION_ROLE;
 
 function objective(action: EventActionId, title: string, opportunityId: string, url: string | null): string {
   const page = url ? ` starting from ${url}` : '';

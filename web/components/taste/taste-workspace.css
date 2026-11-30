@@ -147,3 +147,30 @@
 .tg-found-card .tg-card-main>div:nth-child(2){flex:1;min-width:0}
 .tg-card-origin{display:block;font-size:10px;color:#8b90a0;margin-top:5px}
 @media(max-width:720px){.tg-dialog.tg-dialog-center{width:calc(100vw - 16px);max-height:calc(100svh - 16px)}.tg-event-sheet-body{padding:24px 20px 18px}.tg-event-facts{grid-template-columns:repeat(2,minmax(0,1fr))}.tg-event-sheet-head h2{font-size:23px}.tg-event-sheet-actions button{flex:1 1 45%}}
+/* Agent task bar: who is working on what. */
+.tg-agent-bar{display:flex;gap:8px;margin-bottom:8px;overflow-x:auto;scrollbar-width:none;padding:2px}
+.tg-agent-bar::-webkit-scrollbar{display:none}
+.tg-agent-chip{flex:1 1 0;min-width:170px;display:flex;align-items:center;gap:9px;padding:7px 10px 7px 7px;border-radius:12px;border:1px solid #e4e6ee;background:#fffffff2;box-shadow:0 4px 16px #2d38550f;text-align:left;cursor:pointer;position:relative;backdrop-filter:blur(6px)}
+.tg-agent-chip:hover{border-color:#c9cbf3}
+.tg-agent-avatar{flex:none;width:34px;height:34px;border-radius:50%;padding:2px;background:#e9ebf1}
+.tg-agent-avatar img{width:30px;height:30px;border-radius:50%;object-fit:cover;display:block}
+.tg-agent-chip[data-state=working] .tg-agent-avatar{background:conic-gradient(#6c63ff,#21a366,#6c63ff);animation:tg-agent-spin 1.4s linear infinite}
+.tg-agent-chip[data-state=working] .tg-agent-avatar img{animation:tg-agent-spin 1.4s linear infinite reverse}
+.tg-agent-chip[data-state=queued] .tg-agent-avatar{background:#c9cbf3}
+.tg-agent-chip[data-state=waiting]{border-color:#f0c36d;background:#fffaf0}
+.tg-agent-chip[data-state=waiting] .tg-agent-avatar{background:#f0c36d}
+.tg-agent-chip[data-state=failed] .tg-agent-avatar{background:#f1a9a0}
+.tg-agent-chip[data-state=idle]{opacity:.72}
+.tg-agent-text{display:grid;min-width:0;gap:1px}
+.tg-agent-text strong{font-size:12px;font-weight:600;color:#2b2f3a;display:flex;gap:6px;align-items:baseline}
+.tg-agent-text strong small{font-size:10px;font-weight:500;color:#8a90a0}
+.tg-agent-text>span{font-size:11px;color:#5f6676;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tg-agent-chip[data-state=working] .tg-agent-text>span{color:#3f3ab8}
+.tg-agent-chip[data-state=waiting] .tg-agent-text>span{color:#a26a12}
+.tg-agent-queued{position:absolute;top:-6px;right:-4px;font-size:9px;font-weight:600;padding:2px 6px;border-radius:9px;background:#5b5bd6;color:#fff}
+@keyframes tg-agent-spin{to{transform:rotate(360deg)}}
+.tg-spinner{display:inline-block;width:11px;height:11px;border-radius:50%;border:2px solid #c9cbf3;border-top-color:#5b5bd6;animation:tg-agent-spin .8s linear infinite;margin-right:6px;vertical-align:-1px}
+button[data-working=true]{color:#3f3ab8!important;border-color:#c9cbf3!important;background:#f6f6fe!important}
+@media(prefers-reduced-motion:reduce){.tg-agent-chip[data-state=working] .tg-agent-avatar,.tg-agent-chip[data-state=working] .tg-agent-avatar img,.tg-spinner{animation:none}}
+@media(max-width:720px){.tg-agent-chip{min-width:150px}}
+.tg-prompt-dock{width:min(800px,calc(100% - 96px))}

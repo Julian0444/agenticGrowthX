@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { ExternalLink } from 'lucide-react';
 import { EventResultsView } from '@/components/taste/event-results';
 import type { WorkspaceOpportunity } from '@/lib/contracts/agent-workspace';
-import { actionsFor, type EventActionId } from '@/lib/contracts/event-actions';
+import { ACTION_ROLE, actionsFor, type EventActionId } from '@/lib/contracts/event-actions';
 import type { EventFacts } from '@/lib/events/event-facts';
 import type { MatchScore } from '@/lib/events/keyword-match';
 
@@ -32,9 +32,11 @@ export function MatchBadge({ match }: { match: MatchScore }) {
 const LOCATION = { match: 'In your area', elsewhere: 'Outside your area', unknown: 'Location unknown' } as const;
 const DATES = { in_window: 'In your date window', outside: 'Outside your date window', unknown: 'Date unknown' } as const;
 
-export function EventCard({ opportunity, facts, match, onAction, onOpenApprovals }: {
+export function EventCard({ opportunity, facts, match, onAction, onOpenApprovals, activeRoles = [] }: {
   opportunity: WorkspaceOpportunity; facts: EventFacts; match?: MatchScore;
   onAction?: (action: EventActionId, opportunityId: string) => Promise<void>; onOpenApprovals?: () => void;
+  /** Agents queued or running on this event: their buttons show that they are working. */
+  activeRoles?: readonly string[];
 }) {
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState('');
@@ -71,7 +73,10 @@ export function EventCard({ opportunity, facts, match, onAction, onOpenApprovals
     </div>
     {onAction && <footer className="tg-event-sheet-actions">
       {status && <p role="status">{status}</p>}
-      <div>{actionsFor(opportunity.action).map(item => <button key={item.id} type="button" className="tg-secondary" disabled={busy} title={item.detail} onClick={() => act(item.id, item.label)}>{item.label}</button>)}</div>
+      <div>{actionsFor(opportunity.action).map(item => {
+        const working = activeRoles.includes(ACTION_ROLE[item.id]);
+        return <button key={item.id} type="button" className="tg-secondary" data-working={working} disabled={busy || working} title={working ? 'An agent is already working on this for this event.' : item.detail} onClick={() => act(item.id, item.label)}>{working ? <><span className="tg-spinner" aria-hidden="true" />Working…</> : item.label}</button>;
+      })}</div>
     </footer>}
   </div>;
 }

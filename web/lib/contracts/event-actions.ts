@@ -17,4 +17,9 @@ export const EVENT_ACTIONS: ReadonlyArray<{ id: EventActionId; label: string; de
 export const actionsFor = (action: string): ReadonlyArray<(typeof EVENT_ACTIONS)[number]> =>
   EVENT_ACTIONS.filter(item => item.scope === 'both' || (item.scope === 'host') === (action === 'host'));
 
+/** The agent each action starts. */
+export const ACTION_ROLE: Record<EventActionId, 'web_scout' | 'qualifier' | 'prospector' | 'partnerships' | 'campaign'> = {
+  verify: 'web_scout', qualify: 'qualifier', contacts: 'prospector', outreach: 'partnerships', invitees: 'prospector', invitations: 'partnerships', promote: 'campaign',
+};
+
 export const isEventAction = (value: unknown): value is EventActionId => EVENT_ACTIONS.some(item => item.id === value);

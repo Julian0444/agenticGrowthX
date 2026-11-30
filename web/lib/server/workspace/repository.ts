@@ -1340,6 +1340,23 @@ export function deleteProject(workspaceId: string, projectId: string): { cancell
   });
 }
 
+/** The team's queued and running tasks, and what finished in the last ten minutes, for the activity bar. */
+export function readAgentActivity(workspaceId: string): import('../../contracts/agent-activity').AgentActivity {
+  requireWorkspace(workspaceId);
+  const select = `SELECT t.id, t.assigned_role, t.status, t.objective, t.opportunity_id, t.project_id, t.updated_at, o.title AS opportunity_title, p.goal AS project_goal
+    FROM tasks t LEFT JOIN opportunities o ON o.id = t.opportunity_id AND o.workspace_id = t.workspace_id LEFT JOIN projects p ON p.id = t.project_id AND p.workspace_id = t.workspace_id
+    WHERE t.workspace_id = ?`;
+  const map = (record: Record<string, unknown>) => ({
+    taskId: String(record.id), role: record.assigned_role as WorkspaceAgentRole, status: record.status as AgentTaskStatus, objective: String(record.objective).slice(0, 400),
+    opportunityId: record.opportunity_id == null ? null : String(record.opportunity_id), opportunityTitle: record.opportunity_title == null ? null : String(record.opportunity_title),
+    projectId: record.project_id == null ? null : String(record.project_id), projectGoal: record.project_goal == null ? null : String(record.project_goal), updatedAt: String(record.updated_at),
+  });
+  const active = rows<Record<string, unknown>>(db().prepare(`${select} AND t.status IN ('running', 'queued') ORDER BY t.status = 'running' DESC, t.created_at LIMIT 40`).all(workspaceId)).map(map);
+  const since = new Date(Date.now() - 10 * 60_000).toISOString();
+  const recent = rows<Record<string, unknown>>(db().prepare(`${select} AND t.status IN ('succeeded', 'failed', 'waiting_input', 'waiting_approval') AND t.updated_at >= ? ORDER BY t.updated_at DESC LIMIT 20`).all(workspaceId, since)).map(map);
+  return { active, recent };
+}
+
 export function setProjectStatus(workspaceId: string, projectId: string, status: ProjectStatus): Project {
   requireWorkspace(workspaceId);
   if (!(['active', 'paused', 'completed', 'cancelled'] as ProjectStatus[]).includes(status)) throw new TypeError('Unknown project status.');
