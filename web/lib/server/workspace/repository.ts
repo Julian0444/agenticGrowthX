@@ -731,16 +731,7 @@ export function completeAgentTask(input: CompleteAgentTaskInput): { task: AgentT
           const leadQueued = row<{ id: string }>(database.prepare(`SELECT id FROM tasks WHERE workspace_id = ? AND project_id = ? AND assigned_role = 'lead' AND status IN ('queued', 'running') AND id <> ? LIMIT 1`)
             .get(input.workspaceId, move.projectId, task.id));
           if (!leadQueued && !(input.nextTasks ?? []).some(next => next.assignedRole === 'lead')) {
-            // A fresh run on the current brief: a task added to an older run would inherit its outdated brief and be set aside as stale.
-            const latestBrief = row<{ version: number }>(database.prepare('SELECT version FROM brief_versions WHERE workspace_id = ? ORDER BY version DESC LIMIT 1').get(input.workspaceId))?.version ?? 0;
-            const stageRunId = id('run'); const startedAt = now();
-            database.prepare(`INSERT INTO runs(id, workspace_id, status, brief_version, opportunity_id, idempotency_key, created_at, updated_at, project_id) VALUES(?, ?, 'queued', ?, NULL, ?, ?, ?, ?)`)
-              .run(stageRunId, input.workspaceId, latestBrief, `stage-start:${transition.id}`, startedAt, startedAt, move.projectId);
-            insertTask(input.workspaceId, {
-              runId: stageRunId, opportunityId: null, assignedRole: 'lead', idempotencyKey: `stage-start:${transition.id}`,
-              inputRefs: [`brief:${latestBrief}`],
-              objective: `The project just moved to the ${transition.toStage} stage. Start it: check the stage's exit criteria with readProject, then assign the stage's allowed roles to the work those criteria need (in Qualify, Qualifier scores the saved opportunities; in Engage, Prospector and Partnerships). Do not repeat completed work.`,
-            });
+            queueStageStart(input.workspaceId, move.projectId, transition.toStage, `stage-start:${transition.id}`);
           }
         } catch (error) {
           if (!(error instanceof ProjectStageError) && !(error instanceof WorkspaceVersionConflict)) throw error;
@@ -1248,6 +1239,107 @@ export function listTriggers(workspaceId: string, projectId?: string): TriggerRe
 }
 
 /** Set a project's status (pause, resume, complete or cancel). */
+/**
+ * Queue a Lead task that starts the project's current stage, in a fresh run on
+ * the current brief (a task added to an older run would inherit its outdated
+ * brief and be set aside as stale). Call inside a transaction.
+ */
+function queueStageStart(workspaceId: string, projectId: string, stage: string, key: string, note = ''): { runId: string; task: AgentTask } {
+  const database = db();
+  const latestBrief = row<{ version: number }>(database.prepare('SELECT version FROM brief_versions WHERE workspace_id = ? ORDER BY version DESC LIMIT 1').get(workspaceId))?.version ?? 0;
+  const runId = id('run'); const startedAt = now();
+  database.prepare(`INSERT INTO runs(id, workspace_id, status, brief_version, opportunity_id, idempotency_key, created_at, updated_at, project_id) VALUES(?, ?, 'queued', ?, NULL, ?, ?, ?, ?)`)
+    .run(runId, workspaceId, latestBrief, key, startedAt, startedAt, projectId);
+  const task = insertTask(workspaceId, {
+    runId, opportunityId: null, assignedRole: 'lead', idempotencyKey: key, inputRefs: [`brief:${latestBrief}`],
+    objective: `The project is in the ${stage} stage.${note ? ` ${note}` : ''} Start it: check the stage's exit criteria with readProject, then assign the stage's allowed roles to the work those criteria need (in Discover, Web Scout searches; in Qualify, Qualifier scores the saved opportunities; in Engage, Prospector and Partnerships). Do not repeat completed work.`,
+  });
+  return { runId, task };
+}
+
+/** Cancel the project's unfinished agent work. A task already running finishes its current step, but its result is not applied. */
+function cancelProjectWork(workspaceId: string, projectId: string): number {
+  const timestamp = now();
+  const cancelled = Number(db().prepare(`UPDATE tasks SET status = 'cancelled', lease_owner = NULL, lease_until = NULL, updated_at = ?
+    WHERE workspace_id = ? AND project_id = ? AND status IN ('queued', 'running', 'waiting_input', 'waiting_approval')`).run(timestamp, workspaceId, projectId).changes);
+  db().prepare(`UPDATE runs SET status = 'cancelled', updated_at = ? WHERE workspace_id = ? AND project_id = ? AND status IN ('queued', 'running', 'waiting_input')`).run(timestamp, workspaceId, projectId);
+  return cancelled;
+}
+
+export interface ProjectControlResult { project: Project; cancelledTasks: number; runId: string | null }
+
+/** Change the goal or budget. The next stage start (or the running Lead) works from the new values. */
+export function updateProjectDetails(workspaceId: string, projectId: string, input: { goal?: string; budget?: ProjectBudget }): Project {
+  requireWorkspace(workspaceId);
+  if (input.goal !== undefined) { assertText(input.goal, 'goal', 1200); if (input.goal.trim().length < 3) throw new TypeError('Describe the project goal.'); }
+  const budget = input.budget === undefined ? undefined : validateBudget(input.budget);
+  return withTransaction(() => {
+    const project = readProjectRecord(workspaceId, projectId);
+    db().prepare('UPDATE projects SET goal = ?, budget_json = ?, updated_at = ? WHERE id = ? AND workspace_id = ?')
+      .run(input.goal?.trim() ?? project.goal, JSON.stringify(budget ?? project.budget), now(), projectId, workspaceId);
+    return readProjectRecord(workspaceId, projectId);
+  });
+}
+
+/** Stop the agents: cancel the project's unfinished work and pause it. Nothing runs for it until it is resumed. */
+export function pauseProject(workspaceId: string, projectId: string): ProjectControlResult {
+  requireWorkspace(workspaceId);
+  return withTransaction(() => {
+    readProjectRecord(workspaceId, projectId);
+    const cancelledTasks = cancelProjectWork(workspaceId, projectId);
+    db().prepare(`UPDATE projects SET status = 'paused', updated_at = ? WHERE id = ? AND workspace_id = ?`).run(now(), projectId, workspaceId);
+    return { project: readProjectRecord(workspaceId, projectId), cancelledTasks, runId: null };
+  });
+}
+
+/**
+ * Put the project in any stage of its playbook (forward or back), cancel its
+ * unfinished work, and start that stage with a fresh Lead decision. The move is
+ * recorded as set by the user, not as exit criteria being met.
+ */
+export function moveProjectToStage(workspaceId: string, projectId: string, toStage: string, reason: 'moved' | 'restarted' | 'resumed' = 'moved'): ProjectControlResult {
+  requireWorkspace(workspaceId);
+  return withTransaction(() => {
+    const project = readProjectRecord(workspaceId, projectId);
+    const playbook = readPlaybook(project.playbookId);
+    if (!playbook.stages.some(stage => stage.id === toStage)) throw new ProjectStageError(`${toStage} is not a stage of this project's playbook.`);
+    const cancelledTasks = cancelProjectWork(workspaceId, projectId);
+    const timestamp = now();
+    db().prepare(`UPDATE projects SET stage = ?, status = 'active', updated_at = ? WHERE id = ? AND workspace_id = ?`).run(toStage, timestamp, projectId, workspaceId);
+    if (toStage !== project.stage) {
+      db().prepare('INSERT INTO project_stage_transitions(id, workspace_id, project_id, from_stage, to_stage, criteria_json, created_at) VALUES(?, ?, ?, ?, ?, ?, ?)')
+        .run(id('transition'), workspaceId, projectId, project.stage, toStage, JSON.stringify({ setBy: 'user', reason }), timestamp);
+    }
+    const note = reason === 'restarted' ? 'The user started the project over.' : reason === 'resumed' ? 'The user resumed the project.' : `The user moved the project here from ${project.stage}.`;
+    const started = queueStageStart(workspaceId, projectId, toStage, `user-${reason}:${projectId}:${timestamp}`, note);
+    insertEvent(workspaceId, { runId: started.runId, role: 'system', kind: `project.${reason}`, message: reason === 'restarted' ? 'You started the project over from its first stage.' : reason === 'resumed' ? `You resumed the project in ${toStage}.` : `You moved the project from ${project.stage} to ${toStage}.`, metadata: { projectId, fromStage: project.stage, toStage, cancelledTasks } });
+    return { project: readProjectRecord(workspaceId, projectId), cancelledTasks, runId: started.runId };
+  });
+}
+
+/** Resume a paused project where it was. */
+export function resumeProject(workspaceId: string, projectId: string): ProjectControlResult {
+  const project = readProject(workspaceId, projectId);
+  return moveProjectToStage(workspaceId, projectId, project.stage, 'resumed');
+}
+
+/** Start over from the first stage. Saved events, contacts and drafts stay; the project's progress starts again. */
+export function restartProject(workspaceId: string, projectId: string): ProjectControlResult {
+  const project = readProject(workspaceId, projectId);
+  return moveProjectToStage(workspaceId, projectId, readPlaybook(project.playbookId).stages[0].id, 'restarted');
+}
+
+/** Delete the project. Its unfinished work is cancelled; events, contacts, approvals and reports it produced are kept for the workspace. */
+export function deleteProject(workspaceId: string, projectId: string): { cancelledTasks: number } {
+  requireWorkspace(workspaceId);
+  return withTransaction(() => {
+    readProjectRecord(workspaceId, projectId);
+    const cancelledTasks = cancelProjectWork(workspaceId, projectId);
+    db().prepare('DELETE FROM projects WHERE id = ? AND workspace_id = ?').run(projectId, workspaceId);
+    return { cancelledTasks };
+  });
+}
+
 export function setProjectStatus(workspaceId: string, projectId: string, status: ProjectStatus): Project {
   requireWorkspace(workspaceId);
   if (!(['active', 'paused', 'completed', 'cancelled'] as ProjectStatus[]).includes(status)) throw new TypeError('Unknown project status.');
