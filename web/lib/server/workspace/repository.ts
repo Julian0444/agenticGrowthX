@@ -671,7 +671,6 @@ export function completeAgentTask(input: CompleteAgentTaskInput): { task: AgentT
     const timestamp = now();
     let createdOpportunities: WorkspaceOpportunity[] = [];
     let draftConflict = false;
-    let stageStarted = false;
     const resultJson = JSON.stringify(input.result ?? null);
     if (resultJson.length > 64_000) throw new TypeError('Task result is too large.');
     const resultRefs = input.resultRefs ?? [];
@@ -732,12 +731,16 @@ export function completeAgentTask(input: CompleteAgentTaskInput): { task: AgentT
           const leadQueued = row<{ id: string }>(database.prepare(`SELECT id FROM tasks WHERE workspace_id = ? AND project_id = ? AND assigned_role = 'lead' AND status IN ('queued', 'running') AND id <> ? LIMIT 1`)
             .get(input.workspaceId, move.projectId, task.id));
           if (!leadQueued && !(input.nextTasks ?? []).some(next => next.assignedRole === 'lead')) {
+            // A fresh run on the current brief: a task added to an older run would inherit its outdated brief and be set aside as stale.
+            const latestBrief = row<{ version: number }>(database.prepare('SELECT version FROM brief_versions WHERE workspace_id = ? ORDER BY version DESC LIMIT 1').get(input.workspaceId))?.version ?? 0;
+            const stageRunId = id('run'); const startedAt = now();
+            database.prepare(`INSERT INTO runs(id, workspace_id, status, brief_version, opportunity_id, idempotency_key, created_at, updated_at, project_id) VALUES(?, ?, 'queued', ?, NULL, ?, ?, ?, ?)`)
+              .run(stageRunId, input.workspaceId, latestBrief, `stage-start:${transition.id}`, startedAt, startedAt, move.projectId);
             insertTask(input.workspaceId, {
-              runId: task.runId, opportunityId: null, assignedRole: 'lead', idempotencyKey: `stage-start:${transition.id}`,
-              inputRefs: [`brief:${row<{ brief_version: number }>(database.prepare('SELECT brief_version FROM runs WHERE id = ?').get(task.runId))?.brief_version ?? 0}`],
+              runId: stageRunId, opportunityId: null, assignedRole: 'lead', idempotencyKey: `stage-start:${transition.id}`,
+              inputRefs: [`brief:${latestBrief}`],
               objective: `The project just moved to the ${transition.toStage} stage. Start it: check the stage's exit criteria with readProject, then assign the stage's allowed roles to the work those criteria need (in Qualify, Qualifier scores the saved opportunities; in Engage, Prospector and Partnerships). Do not repeat completed work.`,
             });
-            stageStarted = true;
           }
         } catch (error) {
           if (!(error instanceof ProjectStageError) && !(error instanceof WorkspaceVersionConflict)) throw error;
@@ -768,7 +771,6 @@ export function completeAgentTask(input: CompleteAgentTaskInput): { task: AgentT
     if (failedSibling) nextRunStatus = 'failed';
     else if (waitsForUser) nextRunStatus = 'waiting_input';
     else if (draftConflict && !(input.nextTasks?.length)) nextRunStatus = 'waiting_input';
-    else if (stageStarted) nextRunStatus = 'queued';
     else if (input.runStatus) nextRunStatus = input.runStatus;
     else if (stale) nextRunStatus = remaining.some(({ status }) => status === 'running') ? 'running' : 'succeeded';
     else if (remaining.some(({ status }) => status === 'waiting_input' || status === 'waiting_approval')) nextRunStatus = 'waiting_input';

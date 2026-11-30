@@ -39,6 +39,9 @@ test('a project that enters a new stage gets a Lead task to start it, so it does
   assert.equal(queued[0].assigned_role, 'lead');
   assert.match(queued[0].objective, /just moved to the discover stage/);
   assert.match(queued[0].idempotency_key, /^stage-start:/);
-  const run = readWorkspaceSnapshot(workspaceId).runs.find(item => item.id === lease.runId);
-  assert.equal(run?.status, 'queued', 'the run stays open for the new stage');
+  const stageRun = database().prepare(`SELECT r.id, r.brief_version, r.project_id FROM runs r JOIN tasks t ON t.run_id = r.id WHERE t.idempotency_key LIKE 'stage-start:%'`).get() as { id: string; brief_version: number; project_id: string };
+  assert.notEqual(stageRun.id, lease.runId, 'the new stage starts in a fresh run');
+  assert.equal(stageRun.brief_version, lease.briefVersion, 'on the current brief, so its result is not set aside as stale');
+  assert.equal(stageRun.project_id, project.id);
+  assert.ok(readWorkspaceSnapshot(workspaceId).runs.some(item => item.id === stageRun.id && item.status === 'queued'));
 });
