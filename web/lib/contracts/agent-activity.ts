@@ -13,7 +13,7 @@ export interface AgentActivityItem {
   updatedAt: string;
 }
 
-/** What the team is doing now, and what it finished in the last few minutes. */
+/** What the team is doing now, and its latest finished work (newest first). */
 export interface AgentActivity {
   active: AgentActivityItem[];
   recent: AgentActivityItem[];

@@ -1340,7 +1340,7 @@ export function deleteProject(workspaceId: string, projectId: string): { cancell
   });
 }
 
-/** The team's queued and running tasks, and what finished in the last ten minutes, for the activity bar. */
+/** The team's queued and running tasks, and its latest finished work, for the activity bar. */
 export function readAgentActivity(workspaceId: string): import('../../contracts/agent-activity').AgentActivity {
   requireWorkspace(workspaceId);
   const select = `SELECT t.id, t.assigned_role, t.status, t.objective, t.opportunity_id, t.project_id, t.updated_at, o.title AS opportunity_title, p.goal AS project_goal
@@ -1352,8 +1352,8 @@ export function readAgentActivity(workspaceId: string): import('../../contracts/
     projectId: record.project_id == null ? null : String(record.project_id), projectGoal: record.project_goal == null ? null : String(record.project_goal), updatedAt: String(record.updated_at),
   });
   const active = rows<Record<string, unknown>>(db().prepare(`${select} AND t.status IN ('running', 'queued') ORDER BY t.status = 'running' DESC, t.created_at LIMIT 40`).all(workspaceId)).map(map);
-  const since = new Date(Date.now() - 10 * 60_000).toISOString();
-  const recent = rows<Record<string, unknown>>(db().prepare(`${select} AND t.status IN ('succeeded', 'failed', 'waiting_input', 'waiting_approval') AND t.updated_at >= ? ORDER BY t.updated_at DESC LIMIT 20`).all(workspaceId, since)).map(map);
+  // The latest finished work, newest first; the bar treats the last ten minutes as "just done".
+  const recent = rows<Record<string, unknown>>(db().prepare(`${select} AND t.status IN ('succeeded', 'failed', 'waiting_input', 'waiting_approval', 'cancelled') ORDER BY t.updated_at DESC LIMIT 60`).all(workspaceId)).map(map);
   return { active, recent };
 }
 
