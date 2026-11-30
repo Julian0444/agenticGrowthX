@@ -24,6 +24,11 @@ test('a project that enters a new stage gets a Lead task to start it, so it does
   const project = createProject(workspaceId, { playbookId: 'sponsor-v6', goal: 'Sponsor AI events', budget: { amount: 8000, currency: 'USD' } });
   database().prepare(`UPDATE tasks SET status = 'cancelled' WHERE workspace_id = ? AND status = 'queued'`).run(workspaceId);
   createRun(workspaceId, { idempotencyKey: 'start', initialRole: 'lead', objective: 'Start this project.', projectId: project.id });
+  // An earlier question in this project, still waiting when the stage moves on.
+  createRun(workspaceId, { idempotencyKey: 'earlier', initialRole: 'lead', objective: 'Ask something.', projectId: project.id });
+  database().prepare(`UPDATE tasks SET status = 'waiting_input' WHERE workspace_id = ? AND idempotency_key LIKE '%earlier%'`).run(workspaceId);
+  const earlier = database().prepare(`SELECT id FROM tasks WHERE workspace_id = ? AND status = 'waiting_input'`).get(workspaceId) as { id: string };
+  assert.ok(earlier);
   const lease = claimNextTask('worker-stage');
   assert.ok(lease && lease.assignedRole === 'lead' && lease.projectId === project.id);
 
@@ -34,6 +39,7 @@ test('a project that enters a new stage gets a Lead task to start it, so it does
     stageAdvance: { projectId: project.id, toStage: 'discover', expectedStage: 'intake', criteria: EXIT_CRITERIA },
   } as Parameters<typeof completeAgentTask>[0]);
 
+  assert.equal((database().prepare('SELECT status FROM tasks WHERE id = ?').get(earlier.id) as { status: string }).status, 'cancelled', 'the earlier question is set aside');
   const queued = database().prepare(`SELECT assigned_role, objective, idempotency_key FROM tasks WHERE workspace_id = ? AND project_id = ? AND status = 'queued'`).all(workspaceId, project.id) as Array<{ assigned_role: string; objective: string; idempotency_key: string }>;
   assert.equal(queued.length, 1);
   assert.equal(queued[0].assigned_role, 'lead');

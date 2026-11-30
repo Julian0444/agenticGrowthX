@@ -727,6 +727,16 @@ export function completeAgentTask(input: CompleteAgentTaskInput): { task: AgentT
         try {
           const { transition } = applyStageAdvance(input.workspaceId, move.projectId, { toStage: move.toStage, expectedStage: move.expectedStage }, move.criteria);
           insertEvent(input.workspaceId, { runId: task.runId, role: task.assignedRole, kind: 'project.stage_advanced', message: `The project moved from ${transition.fromStage} to ${transition.toStage}.`, metadata: { projectId: move.projectId, transitionId: transition.id, fromStage: transition.fromStage, toStage: transition.toStage } });
+          // Questions asked in an earlier stage are moot once the project moves on; set them aside so they stop waiting.
+          const timestamp = now();
+          const moot = rows<{ id: string; run_id: string }>(database.prepare(`SELECT id, run_id FROM tasks WHERE workspace_id = ? AND project_id = ? AND status = 'waiting_input' AND id <> ?`)
+            .all(input.workspaceId, move.projectId, task.id));
+          for (const stale of moot) {
+            database.prepare(`UPDATE tasks SET status = 'cancelled', updated_at = ? WHERE id = ? AND workspace_id = ?`).run(timestamp, stale.id, input.workspaceId);
+            insertEvent(input.workspaceId, { runId: stale.run_id, role: 'system', kind: 'user.question_set_aside', message: `A question from the ${transition.fromStage} stage was set aside because the project moved to ${transition.toStage}.`, metadata: { taskId: stale.id, projectId: move.projectId } });
+            const open = row<{ total: number }>(database.prepare(`SELECT COUNT(*) AS total FROM tasks WHERE workspace_id = ? AND run_id = ? AND status IN ('queued', 'running', 'waiting_input', 'waiting_approval')`).get(input.workspaceId, stale.run_id));
+            if (!open?.total && stale.run_id !== task.runId) database.prepare(`UPDATE runs SET status = 'succeeded', updated_at = ? WHERE id = ? AND workspace_id = ? AND status = 'waiting_input'`).run(timestamp, stale.run_id, input.workspaceId);
+          }
           // A new stage starts with a Lead decision, so the project does not sit idle until something else wakes it.
           const leadQueued = row<{ id: string }>(database.prepare(`SELECT id FROM tasks WHERE workspace_id = ? AND project_id = ? AND assigned_role = 'lead' AND status IN ('queued', 'running') AND id <> ? LIMIT 1`)
             .get(input.workspaceId, move.projectId, task.id));

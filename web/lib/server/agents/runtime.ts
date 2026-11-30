@@ -1488,6 +1488,13 @@ function ensureRoleFollowup(context: ClaimedAgentTask, state: StagedState): void
       objective: 'Review the campaign calendar and drafted assets, check that they match the confirmed event details, and tell the user what waits for approval.',
     });
   }
+  if (context.task.assignedRole === 'producer' && state.draftRevision) {
+    if (state.nextTasks.length >= limits.maxFollowUps) state.nextTasks.pop();
+    state.nextTasks.push({
+      assignedRole: 'lead', opportunityId: state.draftRevision.opportunityId, opportunityCreateIndex: null, inputRefs: [`brief:${context.briefVersion}`],
+      objective: 'Review the concept Producer drafted, check it against the confirmed event details and the stage exit criteria, and decide whether to move on to promotion.',
+    });
+  }
   if (context.task.assignedRole === 'prospector' && state.contacts.length > 0) {
     if (state.nextTasks.length >= limits.maxFollowUps) state.nextTasks.pop();
     state.nextTasks.push({
