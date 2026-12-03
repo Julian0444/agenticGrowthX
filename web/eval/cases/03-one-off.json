@@ -1,0 +1,39 @@
+{
+  "id": "03-one-off",
+  "title": "A one-off note with no repeated pattern",
+  "category": "one_off",
+  "history": [
+    {
+      "campaign": "Spring summit",
+      "round": "1",
+      "author": "Maya",
+      "draft": "invite v1",
+      "comment": "Merge the duplicate comments into one list."
+    }
+  ],
+  "current": [
+    {
+      "key": "a",
+      "round": "1",
+      "author": "Ana",
+      "draft": "invite v1",
+      "comment": "Use the company's new logo."
+    },
+    {
+      "key": "b",
+      "round": "1",
+      "author": "Sam",
+      "draft": "invite v1",
+      "comment": "Spell out 'GTM' the first time."
+    }
+  ],
+  "replies": [],
+  "decisions": [],
+  "conflicts": [],
+  "expect": {
+    "automation": "insufficient",
+    "conflicts": [],
+    "knownCosts": [],
+    "unknownCosts": []
+  }
+}

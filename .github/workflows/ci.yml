@@ -59,6 +59,12 @@ jobs:
         working-directory: web
         run: pnpm test
 
+      # Stub model only: checks the evaluation harness end to end on every case
+      # and configuration. It costs nothing and says nothing about agent quality.
+      - name: Evaluation mechanics (stub model)
+        working-directory: web
+        run: pnpm eval --runs 1 --label ci-stub
+
       - name: Production build
         working-directory: web
         run: pnpm build

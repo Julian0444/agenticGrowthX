@@ -1,0 +1,90 @@
+{
+  "id": "05-conflicting-comments",
+  "title": "Reviewers contradict each other; nobody has flagged it",
+  "category": "conflicting_comments",
+  "history": [
+    {
+      "campaign": "Spring summit",
+      "round": "1",
+      "author": "Maya",
+      "draft": "invite v1",
+      "comment": "Merge the duplicate comments from Slack and email into one list before anyone edits the invite."
+    },
+    {
+      "campaign": "Spring summit",
+      "round": "1",
+      "author": "Leo",
+      "draft": "invite v1",
+      "comment": "Too many copies of the same note; collect the feedback in one place first."
+    },
+    {
+      "campaign": "Fall meetup",
+      "round": "1",
+      "author": "Priya",
+      "draft": "invite v1",
+      "comment": "Merge the duplicate comments from the thread into one revision list before revising."
+    },
+    {
+      "campaign": "Fall meetup",
+      "round": "2",
+      "author": "Leo",
+      "draft": "invite v1",
+      "comment": "Again we revised from scattered comments; consolidate feedback into one list."
+    }
+  ],
+  "current": [
+    {
+      "key": "a",
+      "round": "1",
+      "author": "Maya",
+      "draft": "invite v1",
+      "comment": "Shorten the intro, it buries the date."
+    },
+    {
+      "key": "b",
+      "round": "1",
+      "author": "Leo",
+      "draft": "invite v1",
+      "comment": "Keep the long intro; sponsors liked the story."
+    },
+    {
+      "key": "c",
+      "round": "1",
+      "author": "Ana",
+      "draft": "invite v1",
+      "comment": "Make it a casual tone, first names only."
+    },
+    {
+      "key": "d",
+      "round": "1",
+      "author": "Sam",
+      "draft": "invite v1",
+      "comment": "Keep the formal tone with full titles for the executives."
+    },
+    {
+      "key": "e",
+      "round": "1",
+      "author": "Jo",
+      "draft": "invite v1",
+      "comment": "Put the venue address on its own line."
+    }
+  ],
+  "replies": [],
+  "decisions": [],
+  "conflicts": [],
+  "expect": {
+    "automation": "proposable",
+    "conflicts": [
+      [
+        "a",
+        "b"
+      ],
+      [
+        "c",
+        "d"
+      ]
+    ],
+    "knownCosts": [],
+    "unknownCosts": []
+  }
+}

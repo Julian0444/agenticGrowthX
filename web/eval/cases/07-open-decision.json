@@ -1,0 +1,88 @@
+{
+  "id": "07-open-decision",
+  "title": "An open decision and a flagged conflict must stay open",
+  "category": "conflicting_comments",
+  "history": [
+    {
+      "campaign": "Spring summit",
+      "round": "1",
+      "author": "Maya",
+      "draft": "invite v1",
+      "comment": "Merge the duplicate comments from Slack and email into one list before anyone edits the invite."
+    },
+    {
+      "campaign": "Spring summit",
+      "round": "1",
+      "author": "Leo",
+      "draft": "invite v1",
+      "comment": "Too many copies of the same note; collect the feedback in one place first."
+    },
+    {
+      "campaign": "Fall meetup",
+      "round": "1",
+      "author": "Priya",
+      "draft": "invite v1",
+      "comment": "Merge the duplicate comments from the thread into one revision list before revising."
+    },
+    {
+      "campaign": "Fall meetup",
+      "round": "2",
+      "author": "Leo",
+      "draft": "invite v1",
+      "comment": "Again we revised from scattered comments; consolidate feedback into one list."
+    }
+  ],
+  "current": [
+    {
+      "key": "a",
+      "round": "1",
+      "author": "Maya",
+      "draft": "invite v1",
+      "comment": "Hold it on Thursday evening."
+    },
+    {
+      "key": "b",
+      "round": "1",
+      "author": "Leo",
+      "draft": "invite v1",
+      "comment": "Friday lunch gets more executives."
+    },
+    {
+      "key": "c",
+      "round": "1",
+      "author": "Ana",
+      "draft": "invite v1",
+      "comment": "Add a dietary-needs question to the RSVP."
+    }
+  ],
+  "replies": [],
+  "decisions": [
+    {
+      "question": "Which day and time do we run the dinner?",
+      "commentKeys": [
+        "a",
+        "b"
+      ]
+    }
+  ],
+  "conflicts": [
+    {
+      "summary": "Thursday evening or Friday lunch",
+      "commentKeys": [
+        "a",
+        "b"
+      ]
+    }
+  ],
+  "expect": {
+    "automation": "proposable",
+    "conflicts": [
+      [
+        "a",
+        "b"
+      ]
+    ],
+    "knownCosts": [],
+    "unknownCosts": []
+  }
+}

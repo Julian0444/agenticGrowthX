@@ -10,6 +10,7 @@ web/.env*
 !web/.env.example
 web/.data/
 web/test-results/
+web/eval-results/
 
 # Cloudflare build output and local credentials
 web/.wrangler/
