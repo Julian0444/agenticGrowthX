@@ -1,0 +1,30 @@
+/* Materials: the same quiet language as approvals and projects. */
+
+.tg-materials-button{display:flex;align-items:center;gap:7px;color:#575965;font-size:12px!important;padding:6px 0}
+.tg-materials-button>b{font-weight:inherit}
+.tg-materials-button>svg{color:#9aa0ad}
+.tg-materials-button:hover{color:#24252b}
+.tg-materials-button>span{font-size:9px;background:#f3f3f6;border-radius:4px;padding:1px 5px;min-width:15px;line-height:1.4;color:#7c8394}
+.tg-materials-button[data-open=true]>span{background:#c89543;color:#fff}
+
+.tg-materials{display:grid;gap:18px;padding:30px 30px 26px;font-size:13px;color:#3a3c44}
+.tg-materials-heading h2{font-size:26px;font-weight:550;letter-spacing:-.03em;margin:0}
+.tg-materials-heading p,.tg-materials-hint{color:#6c707c;font-size:12px;line-height:1.55;margin:6px 0 0;max-width:56ch}
+.tg-materials-error{color:#8a2d2d;background:#fbf1f1;border:1px solid #efd5d5;border-radius:8px;padding:10px 12px;margin:0}
+.tg-materials-notice{color:#3f6a46;background:#f3f8f3;border:1px solid #d9e8da;border-radius:8px;padding:10px 12px;margin:0}
+.tg-materials-add{display:grid;gap:10px;border:1px solid #ececf0;border-radius:10px;padding:14px}
+.tg-materials-add form{display:grid;gap:8px}
+.tg-materials label{display:grid;gap:4px;font-size:12px;color:#575965}
+.tg-materials input:not([type=checkbox]),.tg-materials select,.tg-materials textarea{font:inherit;border:1px solid #dfe0e6;border-radius:6px;padding:6px 8px;background:#fff}
+.tg-materials-list h3{font-size:14px;font-weight:600;margin:0 0 6px;display:flex;gap:8px;align-items:baseline}
+.tg-materials-list h3>span{font-size:11px;color:#7c8394;font-weight:400}
+.tg-materials-list h4{font-size:12px;font-weight:500;color:#6c707c;margin:10px 0 4px}
+.tg-materials-list ul{list-style:none;margin:0;padding:0;display:grid;gap:6px}
+.tg-materials-list li>span{color:#7c8394;font-size:12px}
+.tg-materials-list li[data-status=open]{border-left:3px solid #c89543;padding-left:8px}
+.tg-materials-list li[data-status=resolved],.tg-materials-list li[data-status=decided]{border-left:3px solid #9cc3a2;padding-left:8px}
+.tg-materials-list label{display:flex;gap:8px;align-items:flex-start;font-size:13px;color:#3a3c44}
+.tg-materials-quotes{margin:4px 0!important;color:#575965}
+.tg-materials-flag,.tg-materials-settle{display:flex;gap:8px;margin-top:8px;flex-wrap:wrap}
+.tg-materials-flag input,.tg-materials-settle input{flex:1;min-width:180px}
+@media(max-width:720px){.tg-materials-button>b{display:none}.tg-materials{padding:22px 16px 18px}}
