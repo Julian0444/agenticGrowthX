@@ -6,6 +6,7 @@ import { brainbaseClientForClaim, runNextTask } from '../lib/server/pipeline/tas
 import { StubModelClient, stubModelEnabled } from '../lib/server/agents/stub-model-client';
 import { OpenRouterModelClient, openRouterEnabled } from '../lib/server/agents/openrouter-client';
 import { runAllDueSchedules } from '../lib/server/discovery/scheduler';
+import { courseModeEnabled } from '../lib/server/course-mode';
 
 function loadLocalEnvironment(): void {
   if (typeof process.loadEnvFile !== 'function') return;
@@ -55,7 +56,7 @@ async function runWorker(fallback?: AgentModelClient): Promise<void> {
   process.once('SIGINT', () => { shouldStop = true; process.stderr.write('Stopping after the active agent task finishes.\n'); });
   process.once('SIGTERM', () => { shouldStop = true; process.stderr.write('Stopping after the active agent task finishes.\n'); });
 
-  process.stdout.write(`Agent worker ready (provider ${brainbaseKey ? 'Brainbase' : fallback?.model ?? 'none'}, poll ${pollMs}ms).\n`);
+  process.stdout.write(`Agent worker ready (provider ${brainbaseKey ? 'Brainbase' : fallback?.model ?? 'none'}, poll ${pollMs}ms, course mode ${courseModeEnabled() ? 'on: approved actions are simulated' : 'OFF: approved actions can reach real inboxes and calendars'}).\n`);
   while (!shouldStop && (!maxTasks || processed < maxTasks)) {
     if (scheduleMs && Date.now() >= nextScheduleAt) {
       nextScheduleAt = Date.now() + scheduleMs;

@@ -7,8 +7,9 @@ import './approvals.css';
 // Everything the team wants to do that leaves the app waits here. Nothing is
 // sent, published or paid until a person approves the exact content.
 
-export function ApprovalInbox({ approvals, error, onDecide, onRevise }: {
+export function ApprovalInbox({ approvals, courseMode = true, error, onDecide, onRevise }: {
   approvals: ApprovalItem[];
+  courseMode?: boolean;
   error: string;
   onDecide: (id: string, decision: 'approved' | 'rejected', note?: string) => Promise<string>;
   onRevise: (id: string, subject: string, body: string) => Promise<unknown>;
@@ -23,7 +24,7 @@ export function ApprovalInbox({ approvals, error, onDecide, onRevise }: {
   const pending = approvals.filter(item => item.status === 'pending');
   const recent = approvals.filter(item => item.status !== 'pending' && item.status !== 'superseded').slice(0, 8);
   return <div className="tg-approvals">
-    <div className="tg-approvals-heading"><h2>Approvals.</h2><p>Nothing is sent until you approve it. Edit an email to change exactly what goes out.</p></div>
+    <div className="tg-approvals-heading"><h2>Approvals.</h2><p>Nothing is sent until you approve it. Edit an email to change exactly what goes out.</p>{courseMode && <p className="tg-approvals-course-mode" role="note">Course mode: approved actions are simulated. Nothing is sent or published.</p>}</div>
     {error && <p className="tg-approval-error" role="alert">{error}</p>}
     {notice && <p className="tg-approvals-notice" role="status">{notice}</p>}
     {pending.length === 0 ? <p className="tg-approvals-empty">Nothing is waiting for you.</p>
