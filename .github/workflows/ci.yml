@@ -1,0 +1,111 @@
+name: CI
+
+on:
+  push:
+    branches: [main, dev]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CATALOG: event-gtm-2026-09-28/scale-expansion-20260928/dataset.sqlite
+  CATALOG_SHA256: 8e197337639981996c70f9225f0c4e9e7cbca6c358d2bc8ac31e603502b850cc
+
+jobs:
+  verify:
+    name: Typecheck, lint, test, build, browser checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    # No provider credentials are configured. Tests use scripted model clients,
+    # fake fetchers and temporary databases; the browser checks run the stub
+    # model and fake email in course mode, so nothing is sent and no paid API is called.
+    env:
+      COREPACK_ENABLE_DOWNLOAD_PROMPT: '0'
+      NEXT_TELEMETRY_DISABLED: '1'
+      GROWTHX_COURSE_MODE: 'true'
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.22.2'
+
+      - name: Enable pnpm (version pinned by packageManager)
+        run: corepack enable
+
+      - name: Install dependencies
+        working-directory: web
+        run: pnpm install --frozen-lockfile
+
+      - name: Restore research catalog
+        run: |
+          gunzip -k "$CATALOG.gz"
+          echo "$CATALOG_SHA256  $CATALOG" | sha256sum -c -
+
+      - name: Typecheck
+        working-directory: web
+        run: pnpm typecheck
+
+      - name: Lint
+        working-directory: web
+        run: pnpm lint
+
+      - name: Unit and integration tests
+        working-directory: web
+        run: pnpm test
+
+      - name: Production build
+        working-directory: web
+        run: pnpm build
+
+      - name: Cloudflare build (build only, no deploy)
+        working-directory: web
+        run: pnpm build:cloudflare
+
+      # Browser checks need the server and a stub worker sharing one fresh
+      # workspace database (see AGENTS.md). Google Chrome is preinstalled on the runner.
+      - name: Start server and stub worker
+        working-directory: web
+        run: |
+          mkdir -p "$RUNNER_TEMP/browser-workspace"
+          {
+            echo "EVENT_GTM_WORKSPACE_PATH=$RUNNER_TEMP/browser-workspace/workspace.sqlite"
+            echo "AGENT_MODEL_PROVIDER=stub"
+            echo "EMAIL_PROVIDER=fake"
+            echo "EVENT_GTM_DEMO_ENABLED=true"
+          } >> "$GITHUB_ENV"
+          export EVENT_GTM_WORKSPACE_PATH="$RUNNER_TEMP/browser-workspace/workspace.sqlite" AGENT_MODEL_PROVIDER=stub EMAIL_PROVIDER=fake EVENT_GTM_DEMO_ENABLED=true
+          nohup pnpm start > "$RUNNER_TEMP/server.log" 2>&1 &
+          nohup pnpm worker > "$RUNNER_TEMP/worker.log" 2>&1 &
+          for attempt in $(seq 1 60); do
+            if curl -sf http://localhost:3010/api/health > /dev/null; then echo "Server ready"; exit 0; fi
+            sleep 1
+          done
+          echo "Server did not become healthy"; cat "$RUNNER_TEMP/server.log"; exit 1
+
+      - name: Browser checks
+        working-directory: web
+        run: pnpm test:browser
+
+      - name: Server and worker logs
+        if: failure()
+        run: |
+          cat "$RUNNER_TEMP/server.log" || true
+          cat "$RUNNER_TEMP/worker.log" || true
+
+      - name: Upload browser screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: browser-screenshots
+          path: web/test-results/
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Catalog unchanged
+        run: echo "$CATALOG_SHA256  $CATALOG" | sha256sum -c -
