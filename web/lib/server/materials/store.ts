@@ -19,7 +19,7 @@ export class MaterialsError extends Error {
 type Row = Record<string, unknown>;
 const text = (record: Row, key: string) => record[key] == null ? null : String(record[key]);
 const now = () => new Date().toISOString();
-const KINDS: SourceKind[] = ['past_material', 'organizer_reply', 'note'];
+const KINDS: SourceKind[] = ['past_material', 'organizer_reply', 'invitation_draft', 'note'];
 
 function requireProject(workspaceId: string, projectId: string): void {
   if (!db().prepare('SELECT 1 FROM workspaces WHERE id = ?').get(workspaceId)) throw new WorkspaceNotFound('Workspace was not found.');

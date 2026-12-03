@@ -8,7 +8,7 @@ CREATE TABLE IF NOT EXISTS source_records (
   id TEXT PRIMARY KEY,
   workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
   project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
-  kind TEXT NOT NULL CHECK (kind IN ('past_material', 'organizer_reply', 'note')),
+  kind TEXT NOT NULL CHECK (kind IN ('past_material', 'organizer_reply', 'invitation_draft', 'note')),
   title TEXT NOT NULL,
   filename TEXT,
   format TEXT NOT NULL CHECK (format IN ('text', 'markdown', 'csv')),

@@ -1,6 +1,7 @@
 'use client';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { FeedbackComment, ProjectMaterials, SourceKind } from '@/lib/contracts/materials';
+import { WorkflowPanel } from './workflow-panel';
 import './materials.css';
 
 // Past campaign materials, organizer replies and the feedback inside them.
@@ -15,7 +16,7 @@ async function send<T>(url: string, init?: RequestInit): Promise<T> {
 }
 const json = (body: unknown): RequestInit => ({ method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
 
-const KIND_LABEL: Record<SourceKind, string> = { past_material: 'Past campaign material', organizer_reply: 'Organizer reply', note: 'Note' };
+const KIND_LABEL: Record<SourceKind, string> = { past_material: 'Past campaign material', organizer_reply: 'Organizer reply', invitation_draft: 'Invitation draft', note: 'Note' };
 
 export function MaterialsPanel({ projectId }: { projectId: string }) {
   const base = `/api/projects/${encodeURIComponent(projectId)}/materials`;
@@ -100,6 +101,8 @@ export function MaterialsPanel({ projectId }: { projectId: string }) {
         {decision.status === 'decided' ? <p>Decided by a person: {decision.decision}</p> : <SettleForm label="Decision" button="Record decision" onSubmit={value => run(() => send(`/api/materials/decisions/${encodeURIComponent(decision.id)}/decide`, json({ decision: value })), 'Decision recorded.')} />}
       </li>)}</ul>}
     </section>
+
+    <WorkflowPanel projectId={projectId} />
   </div>;
 }
 

@@ -7,6 +7,8 @@ import { StubModelClient, stubModelEnabled } from '../lib/server/agents/stub-mod
 import { OpenRouterModelClient, openRouterEnabled } from '../lib/server/agents/openrouter-client';
 import { runAllDueSchedules } from '../lib/server/discovery/scheduler';
 import { courseModeEnabled } from '../lib/server/course-mode';
+import { claimNextRun, failRun, processRun } from '../lib/server/course/orchestrator';
+import { CourseStubClient } from '../lib/server/course/stub-client';
 
 function loadLocalEnvironment(): void {
   if (typeof process.loadEnvFile !== 'function') return;
@@ -76,6 +78,18 @@ async function runWorker(fallback?: AgentModelClient): Promise<void> {
       onClaimed: claim => { process.stdout.write(`Claimed ${claim.assignedRole} task ${claim.id}.\n`); },
     });
     if (result.outcome === 'idle') {
+      // The course flow's Workflow and Review agents run from their own queue when no pipeline task is waiting.
+      const courseRun = claimNextRun(workerId);
+      if (courseRun) {
+        const courseClient = stubModelEnabled() ? new CourseStubClient() : fallback;
+        const finished = courseClient
+          ? await processRun(courseRun.workspaceId, courseRun.runId, { client: courseClient })
+          : null;
+        if (!finished) { failRun(courseRun.runId, 'No model provider is configured for the course agents (use stub, OpenRouter or Anthropic).'); process.stderr.write(`Workflow run ${courseRun.runId} failed: no model provider.\n`); }
+        else process.stdout.write(`Workflow run ${finished.id} ${finished.status}: ${finished.detail ?? ''}\n`);
+        processed += 1;
+        continue;
+      }
       if (once) break;
       await delay(pollMs);
       continue;

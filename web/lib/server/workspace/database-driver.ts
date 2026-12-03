@@ -17,6 +17,7 @@ import { campaignsWorkspaceMigration } from './migrations/013_campaigns';
 import { metricsWorkspaceMigration } from './migrations/014_metrics';
 import { learningWorkspaceMigration } from './migrations/015_learning';
 import { materialsWorkspaceMigration } from './migrations/016_materials';
+import { courseWorkflowWorkspaceMigration } from './migrations/017_course_workflow';
 
 let cachedDatabase: { path: string; db: DatabaseSync } | undefined;
 
@@ -72,6 +73,7 @@ export function database(): DatabaseSync {
   database.exec(metricsWorkspaceMigration);
   database.exec(learningWorkspaceMigration);
   database.exec(materialsWorkspaceMigration);
+  database.exec(courseWorkflowWorkspaceMigration);
   cachedDatabase = { path, db: database };
   return database;
 }
@@ -86,8 +88,21 @@ export function closeDatabase(): void {
 
 function now(): string { return new Date().toISOString(); }
 export function workspaceCacheScope(): object { return database(); }
+let transactionDepth = 0;
+/** Runs `operation` atomically. A nested call becomes a savepoint inside the outer transaction. */
 export function transaction<T>(operation: () => T): T {
-  const db = database(); db.exec('BEGIN IMMEDIATE');
+  const db = database();
+  if (transactionDepth > 0) {
+    const savepoint = `sp_${transactionDepth}`;
+    db.exec(`SAVEPOINT ${savepoint}`);
+    transactionDepth += 1;
+    try { const result = operation(); db.exec(`RELEASE ${savepoint}`); return result; }
+    catch (error) { db.exec(`ROLLBACK TO ${savepoint}`); db.exec(`RELEASE ${savepoint}`); throw error; }
+    finally { transactionDepth -= 1; }
+  }
+  db.exec('BEGIN IMMEDIATE');
+  transactionDepth = 1;
   try { const result = operation(); db.exec('COMMIT'); return result; }
   catch (error) { db.exec('ROLLBACK'); throw error; }
+  finally { transactionDepth = 0; }
 }

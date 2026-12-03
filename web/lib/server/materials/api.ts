@@ -2,6 +2,8 @@ import { NextResponse } from 'next/server';
 import { MAX_SOURCE_BYTES, type SourceKind } from '../../contracts/materials';
 import { WorkspaceNotFound, type ResolvedSession } from '../workspace/repository';
 import { getSessionForRequest, readBoundedJson } from '../workspace/session';
+import { CourseRunError } from '../course/orchestrator';
+import { InstructionError } from '../course/instructions';
 import { CsvFormatError } from './csv';
 import { addComment, addSource, decide, decodeUpload, MaterialsError, raiseConflict, raiseDecision, resolveConflict } from './store';
 
@@ -20,7 +22,7 @@ export async function withSession(request: Request, handler: Handler, status = 2
     return NextResponse.json(await handler(session, request), { status, headers: { 'Cache-Control': 'no-store' } });
   } catch (error) {
     if (error instanceof WorkspaceNotFound) return NextResponse.json({ error: error.message }, { status: 404 });
-    if (error instanceof MaterialsError || error instanceof CsvFormatError || error instanceof TypeError) return NextResponse.json({ error: error.message }, { status: 400 });
+    if (error instanceof MaterialsError || error instanceof CsvFormatError || error instanceof InstructionError || error instanceof CourseRunError || error instanceof TypeError) return NextResponse.json({ error: error.message }, { status: 400 });
     return NextResponse.json({ error: 'The request could not be completed.' }, { status: 503 });
   }
 }

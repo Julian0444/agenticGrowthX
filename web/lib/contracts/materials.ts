@@ -1,6 +1,6 @@
 // Past campaign materials, organizer replies and the feedback inside them.
 
-export type SourceKind = 'past_material' | 'organizer_reply' | 'note';
+export type SourceKind = 'past_material' | 'organizer_reply' | 'invitation_draft' | 'note';
 export type SourceFormat = 'text' | 'markdown' | 'csv';
 
 export interface SourceRecord {

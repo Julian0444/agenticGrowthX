@@ -28,3 +28,10 @@
 .tg-materials-flag,.tg-materials-settle{display:flex;gap:8px;margin-top:8px;flex-wrap:wrap}
 .tg-materials-flag input,.tg-materials-settle input{flex:1;min-width:180px}
 @media(max-width:720px){.tg-materials-button>b{display:none}.tg-materials{padding:22px 16px 18px}}
+.tg-workflow-actions{display:flex;gap:8px;flex-wrap:wrap;margin:6px 0}
+.tg-workflow-run{color:#6c707c;font-size:12px;margin:0}
+.tg-workflow-run[data-status=failed]{color:#8a2d2d}
+.tg-materials-list li[data-status=unconfirmed]{border-left:3px solid #dfe0e6;padding-left:8px}
+.tg-materials-list li>p{margin:4px 0}
+.tg-workflow-brief ol{margin:4px 0;padding-left:18px;display:grid;gap:3px}
+.tg-workflow textarea{flex:1;min-width:180px}
