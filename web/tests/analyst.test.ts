@@ -9,7 +9,7 @@ import { dispatchClaimedTask } from '../lib/server/agents/dispatcher';
 import type { AnthropicMessage, AnthropicModelClient, AnthropicResponse } from '../lib/server/agents/model-client';
 import { getRoleDefinition } from '../lib/server/agents/roles';
 import { recordMetrics } from '../lib/server/analytics/metrics';
-import { citedPreferences, latestReport, listPreferences, reportMetrics } from '../lib/server/analytics/reports';
+import { citedPreferences, insertPreference, latestReport, listPreferences, PreferenceReviewError, reportMetrics, reviewPreference } from '../lib/server/analytics/reports';
 import { listProjectSummaries, readProjectReport } from '../lib/server/pipeline/project-api';
 import { ensurePlaybooks, PLAYBOOKS } from '../lib/server/pipeline/playbooks';
 import { claimNextTask, completeAgentTask, createGuestSession, createProject, createRun, readWorkspaceSnapshot, saveBrief } from '../lib/server/workspace/repository';
@@ -110,10 +110,15 @@ test('Analyst writes a report from computed numbers and records preferences; the
   assert.equal(report.metrics.costPerRegistration?.value, 600, 'the computed numbers are saved with the report');
   assert.equal(report.metrics.totals.counts.attendance, 1);
   assert.equal(listProjectSummaries(workspaceId).find(item => item.project.id === dinner.id)?.hasReport, true);
+  // The Analyst only proposes: nothing reaches a later Lead until a person approves it.
+  assert.deepEqual(listPreferences(workspaceId), [], 'proposed preferences are not used yet');
+  const proposed = readProjectReport(workspaceId, dinner.id).preferences;
+  assert.deepEqual(proposed.map(item => [item.statement, item.review]), [['Prefers workshops over booths', 'proposed'], ['Avoid events over $10k', 'proposed']]);
+  for (const item of proposed) reviewPreference(workspaceId, item.id, 'approved', 'guest:user_1');
+  assert.throws(() => reviewPreference(workspaceId, proposed[0].id, 'rejected', 'guest:user_1'), PreferenceReviewError, 'a decision is final');
   const preferences = listPreferences(workspaceId);
   assert.deepEqual(preferences.map(item => item.statement), ['Prefers workshops over booths', 'Avoid events over $10k']);
-  assert.ok(preferences.every(item => item.sourceProjectId === dinner.id));
-  assert.deepEqual(readProjectReport(workspaceId, dinner.id).preferences.length, 2);
+  assert.ok(preferences.every(item => item.sourceProjectId === dinner.id && item.reviewedBy === 'guest:user_1'));
 
   // The client's next project: the Lead's context carries what was learned, and its decision cites it.
   const next = project(workspaceId, 'discover', 'Host a spring event for AI engineers');
@@ -128,4 +133,19 @@ test('Analyst writes a report from computed numbers and records preferences; the
   assert.deepEqual([...(applied!.metadata.preferenceIds as string[])].sort(), preferences.map(item => item.id).sort());
   assert.match(applied!.message, /The Lead applied 2 learned preferences: Prefers workshops over booths; Avoid events over \$10k\./);
   assert.deepEqual(citedPreferences('Nothing relevant here.', preferences), []);
+});
+
+test('a rejected or unreviewed preference never reaches a later Lead; older unreviewed rows keep working', (t) => {
+  const workspaceId = setup(t);
+  const kept = insertPreference(workspaceId, { statement: 'Prefers dinners', evidence: 'Two dinners filled.', sourceProjectId: null });
+  const dropped = insertPreference(workspaceId, { statement: 'Avoid Fridays', evidence: 'One Friday event was quiet.', sourceProjectId: null });
+  insertPreference(workspaceId, { statement: 'Prefers small rooms', evidence: 'Not reviewed yet.', sourceProjectId: null });
+  reviewPreference(workspaceId, kept.id, 'approved', 'guest:user_1');
+  reviewPreference(workspaceId, dropped.id, 'rejected', 'guest:user_1');
+  assert.throws(() => reviewPreference(workspaceId, kept.id, 'approved', ' '), PreferenceReviewError);
+  assert.deepEqual(listPreferences(workspaceId).map(item => item.statement), ['Prefers dinners']);
+  assert.deepEqual(listPreferences(workspaceId, { includeUnreviewed: true }).map(item => item.review), ['approved', 'rejected', 'proposed']);
+  // A preference saved before reviews existed has no review row and stays in use.
+  database().prepare(`INSERT INTO workspace_preferences(id, workspace_id, statement, evidence, source_project_id, status, created_at, updated_at) VALUES('pref_legacy', ?, 'Legacy', 'Earlier build', NULL, 'active', '2026-11-01', '2026-11-01')`).run(workspaceId);
+  assert.deepEqual(listPreferences(workspaceId).map(item => item.statement), ['Legacy', 'Prefers dinners']);
 });

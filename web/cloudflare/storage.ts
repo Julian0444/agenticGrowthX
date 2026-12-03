@@ -16,6 +16,7 @@ import { metricsWorkspaceMigration } from '../lib/server/workspace/migrations/01
 import { learningWorkspaceMigration } from '../lib/server/workspace/migrations/015_learning';
 import { materialsWorkspaceMigration } from '../lib/server/workspace/migrations/016_materials';
 import { courseWorkflowWorkspaceMigration } from '../lib/server/workspace/migrations/017_course_workflow';
+import { preferenceReviewsWorkspaceMigration } from '../lib/server/workspace/migrations/018_preference_reviews';
 
 const current = new AsyncLocalStorage<DurableObjectStorage>();
 export function initialize(storage: DurableObjectStorage) {
@@ -42,6 +43,7 @@ export function initialize(storage: DurableObjectStorage) {
     storage.sql.exec(learningWorkspaceMigration);
     storage.sql.exec(materialsWorkspaceMigration);
     storage.sql.exec(courseWorkflowWorkspaceMigration);
+    storage.sql.exec(preferenceReviewsWorkspaceMigration);
   });
 }
 export function inWorkspace<T>(storage: DurableObjectStorage, operation: () => T): T {

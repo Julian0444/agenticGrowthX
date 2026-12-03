@@ -38,5 +38,8 @@ export interface WorkspacePreference {
   evidence: string;
   sourceProjectId: string | null;
   status: 'active' | 'retired';
+  /** A person's review of an Analyst proposal; only approved preferences reach later Leads. */
+  review: 'proposed' | 'approved' | 'rejected';
+  reviewedBy: string | null;
   createdAt: string;
 }

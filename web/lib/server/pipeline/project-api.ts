@@ -22,7 +22,7 @@ function summarize(workspaceId: string, project: Project): ProjectSummary {
 /** The latest report with the numbers it was written from, and what the workspace has learned. */
 export function readProjectReport(workspaceId: string, projectId: string) {
   readProjectState(workspaceId, projectId);
-  return { report: latestReport(workspaceId, projectId), current: reportMetrics(workspaceId, projectId), preferences: listPreferences(workspaceId) };
+  return { report: latestReport(workspaceId, projectId), current: reportMetrics(workspaceId, projectId), preferences: listPreferences(workspaceId, { includeUnreviewed: true }) };
 }
 
 export function listProjectSummaries(workspaceId: string): ProjectSummary[] {
