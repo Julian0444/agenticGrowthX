@@ -121,7 +121,10 @@ export function fromChatResponse(payload: unknown, model: string): AnthropicResp
     id: typeof root.id === 'string' ? root.id : 'openrouter', type: 'message', role: 'assistant',
     model: typeof root.model === 'string' ? root.model : model, content,
     stop_reason: hasCalls ? 'tool_use' : finish ? (STOP_REASONS[finish] ?? finish) : null,
-    usage: { input_tokens: Number(root.usage?.prompt_tokens) || 0, output_tokens: Number(root.usage?.completion_tokens) || 0 },
+    // Missing usage stays missing: reporting it as 0 tokens would understate cost.
+    ...(Number.isFinite(Number(root.usage?.prompt_tokens)) && Number.isFinite(Number(root.usage?.completion_tokens)) && root.usage?.prompt_tokens != null && root.usage?.completion_tokens != null
+      ? { usage: { input_tokens: Number(root.usage.prompt_tokens), output_tokens: Number(root.usage.completion_tokens) } }
+      : {}),
   };
 }
 
