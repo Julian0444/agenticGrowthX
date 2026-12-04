@@ -12,7 +12,8 @@ import { sourceMentionsAmount } from '../lib/server/course/checks';
 import { raiseConflictTool, type StagedConflict } from '../lib/server/course/agents';
 import { judgeEvidence } from '../lib/server/course/evidence';
 import { approvePattern, authorizeExecution, editInstruction, enable, InstructionError, readInstruction, transition, withdraw } from '../lib/server/course/instructions';
-import { briefsForRun, CourseRunError, enqueueRun, listPatterns, processRun } from '../lib/server/course/orchestrator';
+import { briefsForRun, CourseRunError, enqueueRun, listBriefs, listPatterns, listRuns, processRun } from '../lib/server/course/orchestrator';
+import { resetMaterials, ResetError } from '../lib/server/course/reset';
 import { CourseStubClient } from '../lib/server/course/stub-client';
 import { usageTotals } from '../lib/server/course/usage';
 import { addSource, listMaterials, raiseConflict, resolveConflict } from '../lib/server/materials/store';
@@ -125,6 +126,43 @@ test('full flow with the stub model: analysis, human approval and enablement, co
   assert.ok(totals.calls >= 3);
   assert.equal(totals.unavailableCalls, totals.calls, 'the stub reports no tokens, so every call is unavailable, not zero');
   assert.equal(totals.inputTokens, 0);
+});
+
+test('starting over archives the whole flow without deleting it, and turns the instruction off here', async (t) => {
+  const { workspaceId, projectId, second } = setup(t);
+  const client = new CourseStubClient();
+  await processRun(workspaceId, enqueueRun(workspaceId, projectId, { kind: 'analyze', configuration: 'full' }).id, { client });
+  const approved = approvePattern(workspaceId, listPatterns(workspaceId, projectId)[0].id, { actor: 'guest:user_1' });
+  enable(workspaceId, approved.id, projectId, 'guest:user_1');
+  await processRun(workspaceId, enqueueRun(workspaceId, projectId, { kind: 'consolidate', configuration: 'full', instructionVersionId: approved.id }).id, { client });
+  const before = listMaterials(workspaceId, projectId);
+  assert.ok(before.comments.length > 0 && listBriefs(workspaceId, projectId).length > 0);
+
+  assert.throws(() => resetMaterials(second.workspaceId, projectId, 'guest:user_2'), ResetError, 'another workspace cannot reset this project');
+  const result = resetMaterials(workspaceId, projectId, 'guest:user_1');
+  assert.equal(result.counts.feedback_comments, before.comments.length);
+  assert.equal(result.instructionsTurnedOff, 1);
+
+  const after = listMaterials(workspaceId, projectId);
+  assert.deepEqual([after.sources.length, after.comments.length, after.conflicts.length, after.decisions.length], [0, 0, 0, 0]);
+  assert.deepEqual([listPatterns(workspaceId, projectId).length, listBriefs(workspaceId, projectId).length, listRuns(workspaceId, projectId).length], [0, 0, 0]);
+  const kept = database().prepare('SELECT COUNT(*) AS n FROM feedback_comments WHERE project_id = ?').get(projectId) as { n: number };
+  assert.equal(Number(kept.n), before.comments.length, 'archived, not deleted');
+  const instruction = readInstruction(workspaceId, approved.id);
+  assert.equal(instruction.status, 'approved', 'the instruction itself is kept');
+  assert.equal(instruction.enabledProjectIds.includes(projectId), false, 'but it is off here until a person turns it on again');
+  assert.throws(() => enqueueRun(workspaceId, projectId, { kind: 'consolidate', configuration: 'full', instructionVersionId: approved.id }), /not enabled/);
+
+  // New feedback starts a clean flow: only it is visible to people and agents.
+  addSource(workspaceId, { projectId, kind: 'past_material', title: 'Fresh', filename: 'fresh.csv', content: 'round,author,draft,comment\n1,Ana,invite v2,Lead with the date.\n', addedBy: 'u' });
+  assert.deepEqual(listMaterials(workspaceId, projectId).comments.map(item => item.body), ['Lead with the date.']);
+});
+
+test('starting over is refused while an agent is working', (t) => {
+  const { workspaceId, projectId } = setup(t);
+  enqueueRun(workspaceId, projectId, { kind: 'analyze', configuration: 'full' });
+  assert.throws(() => resetMaterials(workspaceId, projectId, 'guest:user_1'), /still working/);
+  assert.equal(listMaterials(workspaceId, projectId).comments.length > 0, true, 'nothing was archived');
 });
 
 test('execution is refused for proposed, disabled, revoked and not-enabled instructions', async (t) => {

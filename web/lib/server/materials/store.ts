@@ -239,7 +239,8 @@ export function decide(workspaceId: string, decisionId: string, input: { decisio
 
 export function listMaterials(workspaceId: string, projectId: string): ProjectMaterials {
   requireProject(workspaceId, projectId);
-  const all = (table: string) => db().prepare(`SELECT * FROM ${table} WHERE workspace_id = ? AND project_id = ? ORDER BY created_at, rowid`).all(workspaceId, projectId) as Row[];
+  // Items archived when a person started the flow over stay in the database but out of the flow.
+  const all = (table: string) => db().prepare(`SELECT * FROM ${table} WHERE workspace_id = ? AND project_id = ? AND id NOT IN (SELECT item_id FROM archived_items) ORDER BY created_at, rowid`).all(workspaceId, projectId) as Row[];
   return {
     sources: all('source_records').map(mapSource),
     comments: all('feedback_comments').map(mapComment),

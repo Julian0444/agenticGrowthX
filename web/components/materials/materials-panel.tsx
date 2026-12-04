@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { FeedbackComment, ProjectMaterials } from '@/lib/contracts/materials';
 import { nextStep, type StepNumber, type WorkflowView } from '@/lib/materials/next-step';
-import { AddFeedback } from './add-feedback';
+import { AddFeedback, type UploadReceipt } from './add-feedback';
 import { NextStepCard } from './next-step-card';
 import { postJson, send } from './request';
 import { RevisitCard } from './revisit-card';
@@ -28,6 +28,8 @@ export function MaterialsPanel({ projectId }: { projectId: string }) {
   const [selected, setSelected] = useState<string[]>([]);
   const [revisit, setRevisit] = useState<StepNumber | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [receipt, setReceipt] = useState<UploadReceipt | null>(null);
+  const [confirmReset, setConfirmReset] = useState(false);
   const [paste, setPaste] = useState({ kind: 'organizer_reply' as keyof typeof KIND_LABEL, title: '', campaignLabel: '', content: '' });
 
   const wasBusy = useRef(false);
@@ -69,13 +71,26 @@ export function MaterialsPanel({ projectId }: { projectId: string }) {
   const openDecisions = materials.decisions.filter(item => item.status === 'open');
   const earlier = materials.comments.filter(item => item.campaignLabel).length;
   const defaultDraft = materials.comments.find(item => !item.campaignLabel)?.draftLabel ?? 'Current draft';
+  const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? '' : 's'}`;
+  const briefCount = workflow.briefs.filter(item => item.outputStatus !== 'superseded').length;
+  const hasAnything = materials.sources.length + materials.comments.length + workflow.patterns.length + workflow.runs.length > 0;
+  const resetSummary = [plural(materials.comments.length, 'comment'), plural(materials.sources.length, 'source'), workflow.patterns.length && plural(workflow.patterns.length, 'suggestion'), briefCount && plural(briefCount, 'brief'), (materials.conflicts.length + materials.decisions.length) && plural(materials.conflicts.length + materials.decisions.length, 'conflict and decision')].filter(Boolean).join(', ');
   const cardKey = `${next.step}:${next.action.kind}:${next.action.kind === 'approve_pattern' ? next.action.patternId : ''}`;
 
   return <div className="tg-materials">
     <div className="tg-materials-heading">
-      <h2>Feedback to revision brief.</h2>
+      <div className="tg-materials-title"><h2>Feedback to revision brief.</h2>{hasAnything && !confirmReset && <button type="button" className="tg-materials-reset" onClick={() => setConfirmReset(true)}>Start over</button>}</div>
       <p>The Workflow agent turns reviewers’ comments into one list of changes, the Review agent checks it, and you decide anything they disagree on.{workflow.courseMode ? ' Course mode is on: nothing is sent.' : ''}</p>
     </div>
+
+    {confirmReset && <div className="tg-materials-confirm" role="alertdialog" aria-label="Start over">
+      <p><b>Start this flow over?</b> This clears {resetSummary} from this flow{workflow.instructions.some(item => item.enabledHere) ? ' and turns the approved instruction off for this project' : ''}. Nothing is deleted: everything is archived with your name and the time, and you begin again at step 1.</p>
+      {busy && <p>An agent is still working. Wait for it to finish first.</p>}
+      <div className="tg-next-actions">
+        <button type="button" className="tg-materials-reset is-confirm" disabled={busy} onClick={() => void run(() => send(`${base}/reset`, postJson({})), 'Started over. Everything from before is archived.').then(ok => { if (ok) { setConfirmReset(false); setRevisit(null); setReceipt(null); setSelected([]); } })}>Yes, start over</button>
+        <button type="button" className="tg-secondary" onClick={() => setConfirmReset(false)}>Cancel</button>
+      </div>
+    </div>}
 
     <ol className="tg-steps" aria-label="Steps">{next.steps.map(item => {
       // Any step you have reached can be reopened; later ones are not open yet.
@@ -91,14 +106,16 @@ export function MaterialsPanel({ projectId }: { projectId: string }) {
     {error && <p className="tg-materials-error" role="alert">{error}</p>}
     {notice && !error && <p className="tg-materials-notice" role="status">{notice}</p>}
 
+    {receipt && <p className="tg-receipt is-banner" role="status"><b>✓ {receipt.title}</b>{receipt.detail && <span>{receipt.detail}</span>}<span>You now have {materials.comments.length} comment{materials.comments.length === 1 ? '' : 's'} in this flow.</span><button type="button" aria-label="Dismiss" onClick={() => setReceipt(null)}>×</button></p>}
+
     {revisit !== null && next.mode !== 'working'
-      ? <RevisitCard step={revisit} materials={materials} workflow={workflow} projectId={projectId} run={run} onBack={() => setRevisit(null)} onShowHistory={() => { setRevisit(null); setHistoryOpen(true); }} />
-      : <NextStepCard key={cardKey} next={next} materials={materials} workflow={workflow} projectId={projectId} run={run} onAddFeedback={() => setRevisit(1)} />}
+      ? <RevisitCard step={revisit} materials={materials} workflow={workflow} projectId={projectId} run={run} onBack={() => setRevisit(null)} onShowHistory={() => { setRevisit(null); setHistoryOpen(true); }} onAdded={setReceipt} />
+      : <NextStepCard key={cardKey} next={next} materials={materials} workflow={workflow} projectId={projectId} run={run} onAddFeedback={() => setRevisit(1)} onAdded={setReceipt} />}
 
     <div className="tg-materials-record">
       <details>
         <summary>Feedback <span>{materials.comments.length} comments · {earlier} from earlier campaigns</span></summary>
-        {next.action.kind !== 'add_feedback' && <AddFeedback base={base} defaultDraft={defaultDraft} onDone={async () => undefined} run={run} />}
+        {next.action.kind !== 'add_feedback' && <AddFeedback base={base} defaultDraft={defaultDraft} onDone={async () => undefined} run={run} onAdded={setReceipt} />}
         <section aria-label="Feedback comments" className="tg-materials-list">
           {byRound.length === 0 ? <p>No feedback comments yet.</p> : byRound.map(([group, comments]) => <div key={group} className="tg-materials-group">
             <h4>{group}</h4>

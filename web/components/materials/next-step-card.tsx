@@ -2,7 +2,7 @@
 import { useState } from 'react';
 import type { ProjectMaterials } from '@/lib/contracts/materials';
 import type { NextStep, WorkflowView } from '@/lib/materials/next-step';
-import { AddFeedback } from './add-feedback';
+import { AddFeedback, type UploadReceipt } from './add-feedback';
 import { BriefView } from './brief-view';
 import { postJson, send } from './request';
 
@@ -11,13 +11,14 @@ import { postJson, send } from './request';
 
 const BADGE: Record<NextStep['mode'], string> = { action: 'Your move', working: 'Agents working', waiting: 'Waiting on you', done: 'Done' };
 
-export function NextStepCard({ next, materials, workflow, projectId, run, onAddFeedback }: {
+export function NextStepCard({ next, materials, workflow, projectId, run, onAddFeedback, onAdded }: {
   next: NextStep;
   materials: ProjectMaterials;
   workflow: WorkflowView;
   projectId: string;
   run: (action: () => Promise<unknown>, done: string) => Promise<boolean>;
   onAddFeedback: () => void;
+  onAdded: (receipt: UploadReceipt) => void;
 }) {
   const materialsBase = `/api/projects/${encodeURIComponent(projectId)}/materials`;
   const runsUrl = `/api/projects/${encodeURIComponent(projectId)}/workflow/runs`;
@@ -41,7 +42,7 @@ export function NextStepCard({ next, materials, workflow, projectId, run, onAddF
     <p>{next.body}</p>
     {next.failure && <p className="tg-materials-error" role="alert">{next.failure}</p>}
 
-    {action.kind === 'add_feedback' && <AddFeedback base={materialsBase} defaultDraft={defaultDraft} onDone={async () => undefined} run={run} />}
+    {action.kind === 'add_feedback' && <AddFeedback base={materialsBase} defaultDraft={defaultDraft} onDone={async () => undefined} run={run} onAdded={onAdded} />}
 
     {action.kind === 'analyze' && <div className="tg-next-actions"><button type="button" className="tg-primary" onClick={() => void analyze()}>Find repeated steps</button><span>{materials.comments.length} comments ready</span></div>}
 

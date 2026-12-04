@@ -1,7 +1,7 @@
 'use client';
 import type { ProjectMaterials } from '@/lib/contracts/materials';
 import { STEP_NAMES, type StepNumber, type WorkflowView } from '@/lib/materials/next-step';
-import { AddFeedback } from './add-feedback';
+import { AddFeedback, type UploadReceipt } from './add-feedback';
 import { BriefView } from './brief-view';
 import { postJson, send } from './request';
 
@@ -9,7 +9,7 @@ import { postJson, send } from './request';
 // step again, rewrite the brief, or review what people settled. Nothing is
 // erased: comments are evidence, and a new round is simply new feedback.
 
-export function RevisitCard({ step, materials, workflow, projectId, run, onBack, onShowHistory }: {
+export function RevisitCard({ step, materials, workflow, projectId, run, onBack, onShowHistory, onAdded }: {
   step: StepNumber;
   materials: ProjectMaterials;
   workflow: WorkflowView;
@@ -17,6 +17,7 @@ export function RevisitCard({ step, materials, workflow, projectId, run, onBack,
   run: (action: () => Promise<unknown>, done: string) => Promise<boolean>;
   onBack: () => void;
   onShowHistory: () => void;
+  onAdded: (receipt: UploadReceipt) => void;
 }) {
   const materialsBase = `/api/projects/${encodeURIComponent(projectId)}/materials`;
   const runsUrl = `/api/projects/${encodeURIComponent(projectId)}/workflow/runs`;
@@ -34,7 +35,7 @@ export function RevisitCard({ step, materials, workflow, projectId, run, onBack,
     {step === 1 && <>
       <h3>Add more feedback</h3>
       <p>New comments are added to what is already here; nothing is replaced. For a new review round, open “Campaign, round and draft” and use round {rounds.length ? Math.max(...rounds) + 1 : 2}. The next step will offer to write the brief again.</p>
-      <AddFeedback base={materialsBase} defaultDraft={defaultDraft} onDone={async () => undefined} run={run} />
+      <AddFeedback base={materialsBase} defaultDraft={defaultDraft} onDone={async () => undefined} run={run} onAdded={onAdded} />
     </>}
 
     {step === 2 && <>

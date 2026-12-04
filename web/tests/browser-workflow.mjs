@@ -50,6 +50,7 @@ try {
   await dialog.getByText('Saved history.csv.').waitFor();
   await dialog.locator('input[type=file]').setInputFiles({ name: 'this-round.csv', mimeType: 'text/csv', buffer: Buffer.from(current) });
   await dialog.getByText('Saved this-round.csv.').waitFor();
+  await dialog.getByRole('status').filter({ hasText: /✓ Uploaded this-round\.csv: \d+ comments? added/ }).first().waitFor();
 
   // One next step at a time; nothing can be written before a person approves.
   assert.equal(await nextStep.getByRole('button', { name: /Write revision brief/ }).count(), 0, 'nothing runs before approval');
@@ -83,8 +84,15 @@ try {
   await nextStep.getByText('The approved instruction is turned off').waitFor();
   assert.equal(await nextStep.getByRole('button', { name: /Write/ }).count(), 0);
 
+  // Start over archives the flow (nothing is deleted) and returns to step 1.
+  await dialog.getByRole('button', { name: 'Start over' }).click();
+  await dialog.getByRole('alertdialog', { name: 'Start over' }).getByText(/Nothing is deleted/).waitFor();
+  await dialog.getByRole('button', { name: 'Yes, start over' }).click();
+  await nextStep.getByText('Start by adding feedback').waitFor();
+  assert.match(await dialog.locator('details > summary').filter({ hasText: /^Feedback/ }).innerText(), /0 comments/);
+
   assert.deepEqual(runtimeErrors, []);
-  process.stdout.write('Workflow browser check passed: suggestion with evidence, approved and enabled by a person, revision brief reviewed, disable stops it.\n');
+  process.stdout.write('Workflow browser check passed: suggestion with evidence, approved and enabled by a person, revision brief reviewed, disable stops it, start over archives the flow.\n');
 } finally {
   await browser.close();
 }

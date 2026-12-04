@@ -13,6 +13,7 @@ import {
 import { checkBrief } from './checks';
 import { judgeEvidence } from './evidence';
 import { authorizeExecution, InstructionError } from './instructions';
+import { NOT_ARCHIVED } from './reset';
 import { instrumented } from './usage';
 
 // The deterministic orchestrator for the course flow. It is plain code, not a
@@ -50,7 +51,7 @@ export function readRun(workspaceId: string, runId: string): CourseRun {
 }
 
 export function listRuns(workspaceId: string, projectId: string): CourseRun[] {
-  return (db().prepare('SELECT * FROM course_runs WHERE workspace_id = ? AND project_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 50').all(workspaceId, projectId) as Row[]).map(mapRun);
+  return (db().prepare(`SELECT * FROM course_runs WHERE workspace_id = ? AND project_id = ? AND ${NOT_ARCHIVED} ORDER BY created_at DESC, rowid DESC LIMIT 50`).all(workspaceId, projectId) as Row[]).map(mapRun);
 }
 
 /** Queue a run. A `full` consolidation must name an instruction that is approved and enabled for the project right now. */
@@ -98,7 +99,7 @@ function mapPattern(row: Row): WorkflowPattern {
 }
 
 export function listPatterns(workspaceId: string, projectId: string): WorkflowPattern[] {
-  return (db().prepare('SELECT * FROM workflow_patterns WHERE workspace_id = ? AND project_id = ? ORDER BY created_at DESC, rowid DESC').all(workspaceId, projectId) as Row[]).map(mapPattern);
+  return (db().prepare(`SELECT * FROM workflow_patterns WHERE workspace_id = ? AND project_id = ? AND ${NOT_ARCHIVED} ORDER BY created_at DESC, rowid DESC`).all(workspaceId, projectId) as Row[]).map(mapPattern);
 }
 
 function commitPatterns(workspaceId: string, projectId: string, runId: string, staged: StagedPattern[], comments: FeedbackComment[], at: string): WorkflowPattern[] {
@@ -143,7 +144,7 @@ function mapBrief(row: Row): RevisionBrief {
 }
 
 export function listBriefs(workspaceId: string, projectId: string): RevisionBrief[] {
-  return (db().prepare('SELECT * FROM revision_briefs WHERE workspace_id = ? AND project_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 20').all(workspaceId, projectId) as Row[]).map(mapBrief);
+  return (db().prepare(`SELECT * FROM revision_briefs WHERE workspace_id = ? AND project_id = ? AND ${NOT_ARCHIVED} ORDER BY created_at DESC, rowid DESC LIMIT 20`).all(workspaceId, projectId) as Row[]).map(mapBrief);
 }
 
 export function briefsForRun(workspaceId: string, runId: string): RevisionBrief[] {

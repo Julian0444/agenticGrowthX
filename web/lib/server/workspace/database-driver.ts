@@ -19,6 +19,7 @@ import { learningWorkspaceMigration } from './migrations/015_learning';
 import { materialsWorkspaceMigration } from './migrations/016_materials';
 import { courseWorkflowWorkspaceMigration } from './migrations/017_course_workflow';
 import { preferenceReviewsWorkspaceMigration } from './migrations/018_preference_reviews';
+import { materialsResetsWorkspaceMigration } from './migrations/019_materials_resets';
 
 let cachedDatabase: { path: string; db: DatabaseSync } | undefined;
 
@@ -76,6 +77,7 @@ export function database(): DatabaseSync {
   database.exec(materialsWorkspaceMigration);
   database.exec(courseWorkflowWorkspaceMigration);
   database.exec(preferenceReviewsWorkspaceMigration);
+  database.exec(materialsResetsWorkspaceMigration);
   cachedDatabase = { path, db: database };
   return database;
 }

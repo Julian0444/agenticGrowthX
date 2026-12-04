@@ -4,6 +4,7 @@ import { WorkspaceNotFound, type ResolvedSession } from '../workspace/repository
 import { getSessionForRequest, readBoundedJson } from '../workspace/session';
 import { CourseRunError } from '../course/orchestrator';
 import { InstructionError } from '../course/instructions';
+import { resetMaterials, ResetError } from '../course/reset';
 import { PreferenceReviewError } from '../analytics/reports';
 import { CsvFormatError } from './csv';
 import { addComment, addSource, decide, decodeUpload, MaterialsError, raiseConflict, raiseDecision, resolveConflict } from './store';
@@ -23,7 +24,7 @@ export async function withSession(request: Request, handler: Handler, status = 2
     return NextResponse.json(await handler(session, request), { status, headers: { 'Cache-Control': 'no-store' } });
   } catch (error) {
     if (error instanceof WorkspaceNotFound) return NextResponse.json({ error: error.message }, { status: 404 });
-    if (error instanceof MaterialsError || error instanceof CsvFormatError || error instanceof InstructionError || error instanceof CourseRunError || error instanceof PreferenceReviewError || error instanceof TypeError) return NextResponse.json({ error: error.message }, { status: 400 });
+    if (error instanceof MaterialsError || error instanceof ResetError || error instanceof CsvFormatError || error instanceof InstructionError || error instanceof CourseRunError || error instanceof PreferenceReviewError || error instanceof TypeError) return NextResponse.json({ error: error.message }, { status: 400 });
     return NextResponse.json({ error: 'The request could not be completed.' }, { status: 503 });
   }
 }
@@ -90,4 +91,9 @@ export async function resolveConflictFromRequest(session: ResolvedSession, reque
 export async function decideFromRequest(session: ResolvedSession, request: Request, decisionId: string) {
   const body = await jsonBody(request);
   return { decision: decide(session.workspaceId, decisionId, { decision: field(body, 'decision'), decidedBy: personOf(session) }) };
+}
+
+/** A person starts the feedback → revision brief flow over; everything is archived, not deleted. */
+export function resetFromRequest(session: ResolvedSession, projectId: string) {
+  return resetMaterials(session.workspaceId, projectId, personOf(session));
 }
