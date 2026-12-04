@@ -93,6 +93,9 @@ test('sweep queries come from the brief audience, topics, geography and dates', 
     'AI infrastructure MLOps conference San Francisco 2026 2027 sponsorship prospectus',
     'AI infrastructure MLOps summit San Francisco 2026 2027 sponsors',
     'Platform engineering leads events San Francisco 2026 2027',
+    'AI infrastructure MLOps conference San Francisco 2026 2027',
+    'Platform engineering leads summit 2026 2027 call for sponsors',
+    'AI infrastructure MLOps San Francisco 2026 2027 become a sponsor',
   ]);
   const host = buildDiscoveryQueries(brief, { goal: 'Host a dinner', playbookId: 'host-v2' }, now);
   assert.ok(host[0].startsWith('AI infrastructure MLOps meetup San Francisco'));
@@ -122,7 +125,7 @@ test('a sweep queues Web Scout once per interval for active projects whose stage
   assert.equal(fired[0].task?.assignedRole, 'web_scout');
   assert.equal(fired[0].task?.status, 'queued');
   assert.match(fired[0].task!.objective, /sponsorship prospectus/);
-  assert.deepEqual((fired[0].trigger.payload as { queries: string[] }).queries.length, 3);
+  assert.deepEqual((fired[0].trigger.payload as { queries: string[] }).queries.length, 6);
 
   assert.equal(runDueSweeps(workspaceId, day(0)).length, 0, 'the same tick does not fire twice');
   assert.equal(runDueSweeps(workspaceId, day(6)).length, 0, 'not due again within the interval');

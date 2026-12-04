@@ -48,6 +48,8 @@ Notes for continuing the Claude Code session that built the multi-agent pipeline
 
    `web/.env.example` lists every option.
 
+   To run agents on your Claude Code login with OpenRouter as the fallback, set `AGENT_MODEL_PROVIDER=auto` and point `CLAUDE_CODE_EXECUTABLE` at an installed Claude Code binary. The SDK's own bundled binary is skipped in `web/pnpm-workspace.yaml` because it failed to download reliably. A subscription login is fine for local development, but Anthropic doesn't allow it in products clients use without approval: set `CLAUDE_SDK_USE_API_KEY=true` with an API key there.
+
 4. Install, build and run from `web/`, using Node.js 22.13.0 or later. Use `corepack pnpm` everywhere; pnpm is pinned to 11.8.0.
 
    ```sh

@@ -9,7 +9,8 @@ import { assertSourceAccess } from './sources';
 // Moved out of the agent runtime so Catalog Scout, Web Scout and the renderer
 // share the same rules.
 
-export const MAX_FETCH_BYTES = 192 * 1024;
+// Modern pages often carry 0.3–1 MB of inline styles and scripts; only MAX_PAGE_TEXT characters of readable text are kept.
+export const MAX_FETCH_BYTES = 2 * 1024 * 1024;
 export const FETCH_TIMEOUT_MS = 8_000;
 export const MAX_PAGE_TEXT = 12_000;
 
@@ -115,11 +116,18 @@ export async function readLimitedBody(response: Response, maxBytes = MAX_FETCH_B
 }
 
 /** Strip scripts, styles and tags. The result is untrusted page text, never instructions. */
+/** A numeric character reference as text; control characters and invalid code points become a space. */
+function safeCodePoint(code: number): string {
+  return Number.isInteger(code) && code >= 32 && code <= 0x10ffff && !(code >= 0xd800 && code <= 0xdfff) ? String.fromCodePoint(code) : ' ';
+}
+
 export function htmlToText(html: string): string {
   return html.replace(/<script\b[^>]*>[\s\S]*?<\/script\s*>/gi, ' ')
     .replace(/<style\b[^>]*>[\s\S]*?<\/style\s*>/gi, ' ')
     .replace(/<[^>]+>/g, ' ').replace(/&nbsp;/gi, ' ').replace(/&amp;/gi, '&')
-    .replace(/&quot;/gi, '"').replace(/&#39;/gi, "'").replace(/\s+/g, ' ').trim().slice(0, MAX_PAGE_TEXT);
+    .replace(/&quot;/gi, '"').replace(/&#39;/gi, "'")
+    .replace(/&#x([0-9a-f]{1,6});/gi, (_, hex: string) => safeCodePoint(parseInt(hex, 16))).replace(/&#(\d{1,7});/g, (_, dec: string) => safeCodePoint(Number(dec)))
+    .replace(/&lt;/gi, '<').replace(/&gt;/gi, '>').replace(/&rsquo;|&lsquo;/gi, "'").replace(/&rdquo;|&ldquo;/gi, '"').replace(/&ndash;/gi, '–').replace(/&mdash;/gi, '—').replace(/\s+/g, ' ').trim().slice(0, MAX_PAGE_TEXT);
 }
 
 async function request(fetcher: typeof fetch, url: URL, timeoutMs: number): Promise<Response> {

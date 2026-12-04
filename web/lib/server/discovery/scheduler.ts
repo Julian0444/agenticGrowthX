@@ -171,12 +171,15 @@ function years(brief: ResearchBrief | null, now: Date): string {
 export function buildDiscoveryQueries(brief: ResearchBrief | null, project: Pick<Project, 'goal' | 'playbookId'>, now: Date): string[] {
   const topics = clean(brief?.topics?.split(/[,;/|]/).map(part => part.trim()).filter(Boolean).slice(0, 2).join(' '), 60) || clean(project.goal, 60);
   const audience = clean(brief?.audience, 50);
-  const geography = clean(brief?.geography, 40);
+  // "San Francisco first; worldwide alternatives when relevant" searches for San Francisco, not a cut-off phrase.
+  const geography = clean(brief?.geography?.split(/[;(]|\bfirst\b|\bor\b/i)[0], 40);
   const when = years(brief, now);
   const hosting = project.playbookId.startsWith('host');
   const candidates = hosting
-    ? [`${topics} meetup ${geography} ${when}`, `${audience} events ${geography} ${when}`, `${topics} community events ${geography} ${when}`]
-    : [`${topics} conference ${geography} ${when} sponsorship prospectus`, `${topics} summit ${geography} ${when} sponsors`, `${audience} events ${geography} ${when}`];
+    ? [`${topics} meetup ${geography} ${when}`, `${audience} events ${geography} ${when}`, `${topics} community events ${geography} ${when}`,
+      `${topics} workshop ${geography} ${when}`, `${topics} hackathon ${geography} ${when}`, `${audience} networking ${geography} ${when}`]
+    : [`${topics} conference ${geography} ${when} sponsorship prospectus`, `${topics} summit ${geography} ${when} sponsors`, `${audience} events ${geography} ${when}`,
+      `${topics} conference ${geography} ${when}`, `${audience} summit ${when} call for sponsors`, `${topics} ${geography} ${when} become a sponsor`];
   const queries: string[] = [];
   for (const candidate of candidates) {
     const query = candidate.replace(/\s+/g, ' ').trim().slice(0, MAX_QUERY_LENGTH);

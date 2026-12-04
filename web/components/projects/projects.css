@@ -86,3 +86,27 @@
 .tg-report-learned li[data-review=proposed]{border-left:3px solid #c89543;padding-left:8px}
 .tg-report-learned li[data-review=rejected]{opacity:.6}
 .tg-report-review{display:flex!important;gap:8px;align-items:center;flex-wrap:wrap;font-size:12px;color:#6c707c;margin-top:4px}
+
+/* Project management: stages, agent controls, edit, delete. */
+.tg-project-manage{display:grid;gap:16px}
+.tg-project-manage h3{font-size:20px;line-height:1.3;margin:0;color:#2b2f3a}
+.tg-project-manage h4{font-size:12px;margin:0 0 6px;color:#3c4251}
+.tg-project-manage section{border-top:1px solid #ececf1;padding-top:14px}
+.tg-project-manage-head{display:flex;justify-content:space-between;align-items:center;gap:10px}
+.tg-project-status{font-size:11px;color:#21844a}
+.tg-project-status[data-status=paused]{color:#a26a12}
+.tg-link-button{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:#5b5bd6;background:none;border:0;padding:0;cursor:pointer;justify-self:start}
+.tg-stage-picker{list-style:none;margin:10px 0 0;padding:0;display:grid;gap:6px}
+.tg-stage-picker button{width:100%;display:flex;align-items:center;gap:10px;padding:9px 12px;border:1px solid #e6e8ef;border-radius:8px;background:#fff;font-size:13px;color:#3c4251;cursor:pointer;text-align:left}
+.tg-stage-picker button span{display:grid;place-items:center;width:20px;height:20px;border-radius:50%;background:#f1f2f6;font-size:10px;color:#6b7180}
+.tg-stage-picker button small{margin-left:auto;font-size:10px;color:#5b5bd6}
+.tg-stage-picker button[aria-current=step]{border-color:#c9cbf3;background:#f6f6fe}
+.tg-stage-picker button:disabled{cursor:default;opacity:.85}
+.tg-project-buttons{display:flex;flex-wrap:wrap;gap:8px}
+.tg-project-buttons button{display:inline-flex;align-items:center;gap:6px}
+.tg-project-field{display:grid;gap:5px;font-size:11px;color:#6b7180;margin-bottom:10px}
+.tg-project-field textarea,.tg-project-field input{font-size:13px}
+.tg-danger{display:inline-flex;align-items:center;gap:6px;padding:8px 12px;border-radius:8px;border:1px solid #f1c9c9;background:#fff;color:#b42318;font-size:12px;cursor:pointer}
+.tg-confirm{border:1px solid #f0d9b5;background:#fffaf0;border-radius:10px;padding:12px}
+.tg-confirm p{font-size:12px;color:#5f4a1d;margin:0 0 10px}
+.tg-project-notice{font-size:12px;color:#5b5bd6;margin:0}

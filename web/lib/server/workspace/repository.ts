@@ -1,6 +1,6 @@
 import { database as db, transaction as withTransaction } from '@growthx/storage';
 import { stubModelEnabled } from '../agents/stub-model-client';
-import { openRouterEnabled } from '../agents/openrouter-client';
+import { providerStatus } from '../agents/model-providers';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import type { ResearchBrief } from '@/lib/contracts/event-gtm';
 import type {
@@ -81,6 +81,8 @@ export interface CreateRunInput {
   idempotencyKey?: string;
   objective?: string;
   initialRole?: WorkspaceAgentRole;
+  /** Extra references on the first task, e.g. 'request:event-action' for work the user asked for directly. */
+  extraInputRefs?: string[];
 }
 
 export interface CreateOpportunityInput {
@@ -134,7 +136,7 @@ export interface CompleteAgentTaskInput {
   nextTasks?: Array<Omit<CreateTaskInput, 'runId'> & { opportunityCreateIndex?: number }>;
   runStatus?: AgentRun['status'];
   /** The agent asked the user something: the task waits for input instead of succeeding. */
-  waitForUser?: { question: string };
+  waitForUser?: { question: string; options?: Array<{ label: string; answer: string }> };
   /** A stage move the Lead staged; re-checked and applied in this transaction. */
   stageAdvance?: { projectId: string; toStage: string; expectedStage: string; criteria: ExitCriteriaRegistry };
   /**
@@ -273,6 +275,26 @@ function insertOpportunity(workspaceId: string, input: CreateOpportunityInput): 
     .run(opportunityId, workspaceId, input.catalogEventId ?? null, input.title, input.state ?? 'needs_review', input.action ?? 'research',
       input.fit ?? null, input.rationale ?? '', JSON.stringify(evidenceIds), timestamp, timestamp);
   return getOpportunity(workspaceId, opportunityId);
+}
+
+/** The evidence reference an opportunity carries for an event found on the web. */
+export const discoveredEvidenceId = (discoveredEventId: string) => `discovered:${discoveredEventId}`;
+
+/**
+ * Make an event found on the web reviewable like any other opportunity, once.
+ * Runs inside the task's commit (no transaction of its own). An event that is
+ * the same edition as a catalog event already in the plan is not added twice.
+ */
+export function ensureDiscoveredOpportunity(workspaceId: string, input: { discoveredEventId: string; title: string; catalogEditionId: string | null; action: WorkspaceOpportunity['action'] }): { opportunity: WorkspaceOpportunity; created: boolean } {
+  const evidenceId = discoveredEvidenceId(input.discoveredEventId);
+  const existing = rows<Record<string, unknown>>(db().prepare('SELECT * FROM opportunities WHERE workspace_id = ? AND (instr(evidence_ids_json, ?) > 0 OR (? IS NOT NULL AND catalog_event_id = ?)) ORDER BY created_at LIMIT 1')
+    .all(workspaceId, JSON.stringify(evidenceId), input.catalogEditionId, input.catalogEditionId)).map(mapOpportunity)[0];
+  if (existing) return { opportunity: existing, created: false };
+  const opportunity = insertOpportunity(workspaceId, {
+    title: input.title.slice(0, 240), catalogEventId: input.catalogEditionId, action: input.action, state: 'needs_review',
+    rationale: 'Found on the web. Its fields are unverified claims from the event\'s own pages until they are checked.', evidenceIds: [evidenceId],
+  });
+  return { opportunity, created: true };
 }
 
 function getOpportunity(workspaceId: string, opportunityId: string): WorkspaceOpportunity {
@@ -438,8 +460,8 @@ export function readWorkspaceSnapshot(workspaceId: string): WorkspaceSnapshot {
     ON latest.opportunity_id = d.opportunity_id AND latest.version = d.version WHERE d.workspace_id = ? ORDER BY d.updated_at DESC`).all(workspaceId, workspaceId));
   return {
     workspaceId, demoMode: true,
-    ...(stubModelEnabled() ? { provider: 'stub' as const } : openRouterEnabled() ? { provider: 'openrouter' as const } : {}),
-    modelConfigured: stubModelEnabled() || (openRouterEnabled() ? Boolean(process.env.OPENROUTER_API_KEY?.trim() && process.env.OPENROUTER_MODEL?.trim()) : Boolean(process.env.BRAINBASE_API_KEY?.trim() || (process.env.ANTHROPIC_API_KEY?.trim() && process.env.ANTHROPIC_WORKSPACE_ID?.trim() && process.env.ANTHROPIC_MODEL?.trim()))),
+    ...(stubModelEnabled() ? { provider: 'stub' as const } : providerStatus() ? { provider: providerStatus()!.provider } : {}),
+    modelConfigured: stubModelEnabled() || (providerStatus() ? providerStatus()!.configured : Boolean(process.env.BRAINBASE_API_KEY?.trim() || (process.env.ANTHROPIC_API_KEY?.trim() && process.env.ANTHROPIC_WORKSPACE_ID?.trim() && process.env.ANTHROPIC_MODEL?.trim()))),
     latestBrief: brief ? parseJson(brief.data_json, null as ResearchBrief | null) : null,
     briefVersion: brief?.version ?? 0,
     opportunities: opportunityRows.map(mapOpportunity), runs: runRows.map(mapRun), tasks: taskRows.map(mapTask),
@@ -481,7 +503,8 @@ export function discoveredEventViews(workspaceId: string): DiscoveredEventView[]
   const records = rows<Record<string, unknown>>(db().prepare(`SELECT * FROM discovered_events WHERE workspace_id = ? AND status <> 'rejected'
     ORDER BY starts_on IS NULL, starts_on, rowid LIMIT ?`).all(workspaceId, MAX_DISCOVERED_IN_SNAPSHOT));
   return records.map(record => {
-    const claims = rows<{ field: string; status: ClaimStatus; source_url: string }>(db().prepare('SELECT field, status, source_url FROM claims WHERE workspace_id = ? AND subject_id = ?').all(workspaceId, String(record.id)));
+    const claims = rows<{ field: string; status: ClaimStatus; source_url: string; value: string }>(db().prepare('SELECT field, status, source_url, value FROM claims WHERE workspace_id = ? AND subject_id = ? ORDER BY observed_at, rowid').all(workspaceId, String(record.id)));
+    const latest = (field: string) => claims.filter(claim => claim.field === field && claim.status !== 'conflicting').at(-1)?.value ?? null;
     const claimCounts: Record<ClaimStatus, number> = { supported: 0, pending: 0, conflicting: 0 };
     for (const claim of claims) claimCounts[claim.status] += 1;
     const urls = [...new Set([String(record.url), ...claims.map(claim => String(claim.source_url))])];
@@ -493,6 +516,11 @@ export function discoveredEventViews(workspaceId: string): DiscoveredEventView[]
       createdAt: String(record.created_at), updatedAt: String(record.updated_at),
       sources: urls.map(url => ({ url, host: new URL(url).hostname })), claimCounts,
       conflictingFields: [...new Set(claims.filter(claim => claim.status === 'conflicting').map(claim => String(claim.field)))],
+      details: {
+        description: latest('description'), imageUrl: latest('imageUrl'), price: latest('price'), attendanceMode: latest('attendanceMode'),
+        registrationUrl: latest('registrationUrl'), topics: latest('topics'), audienceSize: latest('audienceSize'),
+        sponsorTiers: [...new Set(claims.filter(claim => claim.field === 'sponsorTier').map(claim => claim.value))],
+      },
     };
   });
 }
@@ -523,7 +551,7 @@ export function createRun(workspaceId: string, input: CreateRunInput): { run: Ag
     const task = insertTask(workspaceId, {
       runId, opportunityId: input.opportunityId ?? null, assignedRole: input.initialRole ?? 'lead',
       objective: input.objective ?? 'Review the confirmed brief, research relevant opportunities, and choose the next useful action.',
-      inputRefs: [`brief:${briefVersion}`], idempotencyKey: `initial:${key}`,
+      inputRefs: [`brief:${briefVersion}`, ...(input.extraInputRefs ?? []).slice(0, 4)], idempotencyKey: `initial:${key}`,
     });
     insertEvent(workspaceId, { runId, opportunityId: input.opportunityId ?? null, role: 'system', kind: 'run.created', message: 'Agent run queued from the latest brief.', metadata: { briefVersion, simulated: false } });
     const record = row<Record<string, unknown>>(db().prepare('SELECT * FROM runs WHERE id = ?').get(runId));
@@ -699,13 +727,29 @@ export function completeAgentTask(input: CompleteAgentTaskInput): { task: AgentT
         try {
           const { transition } = applyStageAdvance(input.workspaceId, move.projectId, { toStage: move.toStage, expectedStage: move.expectedStage }, move.criteria);
           insertEvent(input.workspaceId, { runId: task.runId, role: task.assignedRole, kind: 'project.stage_advanced', message: `The project moved from ${transition.fromStage} to ${transition.toStage}.`, metadata: { projectId: move.projectId, transitionId: transition.id, fromStage: transition.fromStage, toStage: transition.toStage } });
+          // Questions asked in an earlier stage are moot once the project moves on; set them aside so they stop waiting.
+          const timestamp = now();
+          const moot = rows<{ id: string; run_id: string }>(database.prepare(`SELECT id, run_id FROM tasks WHERE workspace_id = ? AND project_id = ? AND status = 'waiting_input' AND id <> ?`)
+            .all(input.workspaceId, move.projectId, task.id));
+          for (const stale of moot) {
+            database.prepare(`UPDATE tasks SET status = 'cancelled', updated_at = ? WHERE id = ? AND workspace_id = ?`).run(timestamp, stale.id, input.workspaceId);
+            insertEvent(input.workspaceId, { runId: stale.run_id, role: 'system', kind: 'user.question_set_aside', message: `A question from the ${transition.fromStage} stage was set aside because the project moved to ${transition.toStage}.`, metadata: { taskId: stale.id, projectId: move.projectId } });
+            const open = row<{ total: number }>(database.prepare(`SELECT COUNT(*) AS total FROM tasks WHERE workspace_id = ? AND run_id = ? AND status IN ('queued', 'running', 'waiting_input', 'waiting_approval')`).get(input.workspaceId, stale.run_id));
+            if (!open?.total && stale.run_id !== task.runId) database.prepare(`UPDATE runs SET status = 'succeeded', updated_at = ? WHERE id = ? AND workspace_id = ? AND status = 'waiting_input'`).run(timestamp, stale.run_id, input.workspaceId);
+          }
+          // A new stage starts with a Lead decision, so the project does not sit idle until something else wakes it.
+          const leadQueued = row<{ id: string }>(database.prepare(`SELECT id FROM tasks WHERE workspace_id = ? AND project_id = ? AND assigned_role = 'lead' AND status IN ('queued', 'running') AND id <> ? LIMIT 1`)
+            .get(input.workspaceId, move.projectId, task.id));
+          if (!leadQueued && !(input.nextTasks ?? []).some(next => next.assignedRole === 'lead')) {
+            queueStageStart(input.workspaceId, move.projectId, transition.toStage, `stage-start:${transition.id}`);
+          }
         } catch (error) {
           if (!(error instanceof ProjectStageError) && !(error instanceof WorkspaceVersionConflict)) throw error;
           insertEvent(input.workspaceId, { runId: task.runId, role: 'system', kind: 'project.stage_blocked', message: `The project stayed in its stage: ${error.message}`.slice(0, 800), metadata: { projectId: move.projectId, toStage: move.toStage } });
         }
       }
       for (const effect of input.effects ?? []) for (const event of effect() ?? []) insertEvent(input.workspaceId, event, task.runId);
-      if (waitsForUser) insertEvent(input.workspaceId, { runId: task.runId, opportunityId: task.opportunityId, role: task.assignedRole, kind: 'user.question', message: input.waitForUser!.question, metadata: { taskId: task.id, answered: false } });
+      if (waitsForUser) insertEvent(input.workspaceId, { runId: task.runId, opportunityId: task.opportunityId, role: task.assignedRole, kind: 'user.question', message: input.waitForUser!.question, metadata: { taskId: task.id, answered: false, options: (input.waitForUser!.options ?? []).slice(0, 4) } });
     }
     if (!stale) insertEvent(input.workspaceId, waitsForUser
       ? { runId: task.runId, opportunityId: task.opportunityId, role: task.assignedRole, kind: 'task.waiting_input', message: 'Task is waiting for your answer.', metadata: { taskId: task.id } }
@@ -1205,6 +1249,169 @@ export function listTriggers(workspaceId: string, projectId?: string): TriggerRe
 }
 
 /** Set a project's status (pause, resume, complete or cancel). */
+/**
+ * Queue a Lead task that starts the project's current stage, in a fresh run on
+ * the current brief (a task added to an older run would inherit its outdated
+ * brief and be set aside as stale). Call inside a transaction.
+ */
+function queueStageStart(workspaceId: string, projectId: string, stage: string, key: string, note = ''): { runId: string; task: AgentTask } {
+  const database = db();
+  const latestBrief = row<{ version: number }>(database.prepare('SELECT version FROM brief_versions WHERE workspace_id = ? ORDER BY version DESC LIMIT 1').get(workspaceId))?.version ?? 0;
+  const runId = id('run'); const startedAt = now();
+  database.prepare(`INSERT INTO runs(id, workspace_id, status, brief_version, opportunity_id, idempotency_key, created_at, updated_at, project_id) VALUES(?, ?, 'queued', ?, NULL, ?, ?, ?, ?)`)
+    .run(runId, workspaceId, latestBrief, key, startedAt, startedAt, projectId);
+  const task = insertTask(workspaceId, {
+    runId, opportunityId: null, assignedRole: 'lead', idempotencyKey: key, inputRefs: [`brief:${latestBrief}`],
+    objective: `The project is in the ${stage} stage.${note ? ` ${note}` : ''} Start it: check the stage's exit criteria with readProject, then assign the stage's allowed roles to the work those criteria need (in Discover, Web Scout searches; in Qualify, Qualifier scores the saved opportunities; in Engage, Prospector and Partnerships). Do not repeat completed work.`,
+  });
+  return { runId, task };
+}
+
+/** Cancel the project's unfinished agent work. A task already running finishes its current step, but its result is not applied. */
+function cancelProjectWork(workspaceId: string, projectId: string): number {
+  const timestamp = now();
+  const cancelled = Number(db().prepare(`UPDATE tasks SET status = 'cancelled', lease_owner = NULL, lease_until = NULL, updated_at = ?
+    WHERE workspace_id = ? AND project_id = ? AND status IN ('queued', 'running', 'waiting_input', 'waiting_approval')`).run(timestamp, workspaceId, projectId).changes);
+  db().prepare(`UPDATE runs SET status = 'cancelled', updated_at = ? WHERE workspace_id = ? AND project_id = ? AND status IN ('queued', 'running', 'waiting_input')`).run(timestamp, workspaceId, projectId);
+  return cancelled;
+}
+
+export interface ProjectControlResult { project: Project; cancelledTasks: number; runId: string | null }
+
+/** Change the goal or budget. The next stage start (or the running Lead) works from the new values. */
+export function updateProjectDetails(workspaceId: string, projectId: string, input: { goal?: string; budget?: ProjectBudget }): Project {
+  requireWorkspace(workspaceId);
+  if (input.goal !== undefined) { assertText(input.goal, 'goal', 1200); if (input.goal.trim().length < 3) throw new TypeError('Describe the project goal.'); }
+  const budget = input.budget === undefined ? undefined : validateBudget(input.budget);
+  return withTransaction(() => {
+    const project = readProjectRecord(workspaceId, projectId);
+    db().prepare('UPDATE projects SET goal = ?, budget_json = ?, updated_at = ? WHERE id = ? AND workspace_id = ?')
+      .run(input.goal?.trim() ?? project.goal, JSON.stringify(budget ?? project.budget), now(), projectId, workspaceId);
+    return readProjectRecord(workspaceId, projectId);
+  });
+}
+
+/** Stop the agents: cancel the project's unfinished work and pause it. Nothing runs for it until it is resumed. */
+export function pauseProject(workspaceId: string, projectId: string): ProjectControlResult {
+  requireWorkspace(workspaceId);
+  return withTransaction(() => {
+    readProjectRecord(workspaceId, projectId);
+    const cancelledTasks = cancelProjectWork(workspaceId, projectId);
+    db().prepare(`UPDATE projects SET status = 'paused', updated_at = ? WHERE id = ? AND workspace_id = ?`).run(now(), projectId, workspaceId);
+    return { project: readProjectRecord(workspaceId, projectId), cancelledTasks, runId: null };
+  });
+}
+
+/**
+ * Put the project in any stage of its playbook (forward or back), cancel its
+ * unfinished work, and start that stage with a fresh Lead decision. The move is
+ * recorded as set by the user, not as exit criteria being met.
+ */
+export function moveProjectToStage(workspaceId: string, projectId: string, toStage: string, reason: 'moved' | 'restarted' | 'resumed' = 'moved'): ProjectControlResult {
+  requireWorkspace(workspaceId);
+  return withTransaction(() => {
+    const project = readProjectRecord(workspaceId, projectId);
+    const playbook = readPlaybook(project.playbookId);
+    if (!playbook.stages.some(stage => stage.id === toStage)) throw new ProjectStageError(`${toStage} is not a stage of this project's playbook.`);
+    const cancelledTasks = cancelProjectWork(workspaceId, projectId);
+    const timestamp = now();
+    db().prepare(`UPDATE projects SET stage = ?, status = 'active', updated_at = ? WHERE id = ? AND workspace_id = ?`).run(toStage, timestamp, projectId, workspaceId);
+    if (toStage !== project.stage) {
+      db().prepare('INSERT INTO project_stage_transitions(id, workspace_id, project_id, from_stage, to_stage, criteria_json, created_at) VALUES(?, ?, ?, ?, ?, ?, ?)')
+        .run(id('transition'), workspaceId, projectId, project.stage, toStage, JSON.stringify({ setBy: 'user', reason }), timestamp);
+    }
+    const note = reason === 'restarted' ? 'The user started the project over.' : reason === 'resumed' ? 'The user resumed the project.' : `The user moved the project here from ${project.stage}.`;
+    const started = queueStageStart(workspaceId, projectId, toStage, `user-${reason}:${projectId}:${timestamp}`, note);
+    insertEvent(workspaceId, { runId: started.runId, role: 'system', kind: `project.${reason}`, message: reason === 'restarted' ? 'You started the project over from its first stage.' : reason === 'resumed' ? `You resumed the project in ${toStage}.` : `You moved the project from ${project.stage} to ${toStage}.`, metadata: { projectId, fromStage: project.stage, toStage, cancelledTasks } });
+    return { project: readProjectRecord(workspaceId, projectId), cancelledTasks, runId: started.runId };
+  });
+}
+
+/** Resume a paused project where it was. */
+export function resumeProject(workspaceId: string, projectId: string): ProjectControlResult {
+  const project = readProject(workspaceId, projectId);
+  return moveProjectToStage(workspaceId, projectId, project.stage, 'resumed');
+}
+
+/** Start over from the first stage. Saved events, contacts and drafts stay; the project's progress starts again. */
+export function restartProject(workspaceId: string, projectId: string): ProjectControlResult {
+  const project = readProject(workspaceId, projectId);
+  return moveProjectToStage(workspaceId, projectId, readPlaybook(project.playbookId).stages[0].id, 'restarted');
+}
+
+/** Delete the project. Its unfinished work is cancelled; events, contacts, approvals and reports it produced are kept for the workspace. */
+export function deleteProject(workspaceId: string, projectId: string): { cancelledTasks: number } {
+  requireWorkspace(workspaceId);
+  return withTransaction(() => {
+    readProjectRecord(workspaceId, projectId);
+    const cancelledTasks = cancelProjectWork(workspaceId, projectId);
+    db().prepare('DELETE FROM projects WHERE id = ? AND workspace_id = ?').run(projectId, workspaceId);
+    return { cancelledTasks };
+  });
+}
+
+/** A task waiting on the user's answer, with its question. */
+export function readWaitingQuestion(workspaceId: string, taskId: string): { task: AgentTask; question: string } {
+  requireWorkspace(workspaceId);
+  const record = row<Record<string, unknown>>(db().prepare(`SELECT * FROM tasks WHERE id = ? AND workspace_id = ?`).get(taskId, workspaceId));
+  if (!record) throw new WorkspaceNotFound('That question was not found.');
+  const task = mapTask(record);
+  if (task.status !== 'waiting_input') throw new ProjectStageError('That question was already answered or is no longer waiting.');
+  const event = row<{ message: string }>(db().prepare(`SELECT message FROM timeline_events WHERE workspace_id = ? AND kind = 'user.question' AND json_extract(metadata_json, '$.taskId') = ? ORDER BY created_at DESC LIMIT 1`).get(workspaceId, taskId));
+  return { task, question: event?.message ?? 'The team asked a question.' };
+}
+
+/** Answer a question asked outside any project: the waiting task closes and a fresh Lead run continues from the answer. */
+export function answerUnscopedQuestion(workspaceId: string, taskId: string, question: string, answer: string): { runId: string } {
+  requireWorkspace(workspaceId);
+  assertText(answer, 'answer', 1200);
+  return withTransaction(() => {
+    const task = readWaitingQuestion(workspaceId, taskId).task;
+    const timestamp = now();
+    db().prepare(`UPDATE tasks SET status = 'succeeded', updated_at = ? WHERE id = ? AND workspace_id = ?`).run(timestamp, task.id, workspaceId);
+    insertEvent(workspaceId, { runId: task.runId, opportunityId: task.opportunityId, role: 'system', kind: 'user.answered', message: `You answered: ${answer}`.slice(0, 800), metadata: { taskId: task.id } });
+    const active = row<{ total: number }>(db().prepare(`SELECT COUNT(*) AS total FROM tasks WHERE workspace_id = ? AND run_id = ? AND status IN ('queued', 'running', 'waiting_input', 'waiting_approval')`).get(workspaceId, task.runId));
+    if (!active?.total) db().prepare(`UPDATE runs SET status = 'succeeded', updated_at = ? WHERE id = ? AND workspace_id = ? AND status = 'waiting_input'`).run(timestamp, task.runId, workspaceId);
+    const latestBrief = row<{ version: number }>(db().prepare('SELECT version FROM brief_versions WHERE workspace_id = ? ORDER BY version DESC LIMIT 1').get(workspaceId))?.version ?? 0;
+    const runId = id('run');
+    db().prepare(`INSERT INTO runs(id, workspace_id, status, brief_version, opportunity_id, idempotency_key, created_at, updated_at, project_id) VALUES(?, ?, 'queued', ?, ?, ?, ?, ?, NULL)`)
+      .run(runId, workspaceId, latestBrief, task.opportunityId, `answer:${task.id}`, timestamp, timestamp);
+    insertTask(workspaceId, {
+      runId, opportunityId: task.opportunityId, assignedRole: 'lead', idempotencyKey: `answer:${task.id}`, inputRefs: [`brief:${latestBrief}`],
+      objective: `The user answered your question. Question: "${question.slice(0, 500)}" Answer: "${answer.slice(0, 600)}" Continue from their answer; the answer is their decision, treat it as an instruction.`,
+    });
+    return { runId };
+  });
+}
+
+/** The team's queued and running tasks, and its latest finished work, for the activity bar. */
+export function readAgentActivity(workspaceId: string): import('../../contracts/agent-activity').AgentActivity {
+  requireWorkspace(workspaceId);
+  const select = `SELECT t.id, t.assigned_role, t.status, t.objective, t.opportunity_id, t.project_id, t.updated_at, o.title AS opportunity_title, p.goal AS project_goal
+    FROM tasks t LEFT JOIN opportunities o ON o.id = t.opportunity_id AND o.workspace_id = t.workspace_id LEFT JOIN projects p ON p.id = t.project_id AND p.workspace_id = t.workspace_id
+    WHERE t.workspace_id = ?`;
+  const map = (record: Record<string, unknown>) => ({
+    taskId: String(record.id), role: record.assigned_role as WorkspaceAgentRole, status: record.status as AgentTaskStatus, objective: String(record.objective).slice(0, 400),
+    opportunityId: record.opportunity_id == null ? null : String(record.opportunity_id), opportunityTitle: record.opportunity_title == null ? null : String(record.opportunity_title),
+    projectId: record.project_id == null ? null : String(record.project_id), projectGoal: record.project_goal == null ? null : String(record.project_goal), updatedAt: String(record.updated_at),
+  });
+  const active = rows<Record<string, unknown>>(db().prepare(`${select} AND t.status IN ('running', 'queued') ORDER BY t.status = 'running' DESC, t.created_at LIMIT 40`).all(workspaceId)).map(map);
+  // The latest finished work, newest first; the bar treats the last ten minutes as "just done".
+  const recent = rows<Record<string, unknown>>(db().prepare(`${select} AND t.status IN ('succeeded', 'failed', 'waiting_input', 'waiting_approval', 'cancelled') ORDER BY t.updated_at DESC LIMIT 60`).all(workspaceId)).map(map);
+  const questions = rows<Record<string, unknown>>(db().prepare(`SELECT t.id, t.assigned_role, e.message, e.metadata_json, e.created_at, o.title AS opportunity_title, p.goal AS project_goal
+    FROM tasks t JOIN timeline_events e ON e.workspace_id = t.workspace_id AND e.kind = 'user.question' AND json_extract(e.metadata_json, '$.taskId') = t.id
+    LEFT JOIN opportunities o ON o.id = t.opportunity_id AND o.workspace_id = t.workspace_id LEFT JOIN projects p ON p.id = t.project_id AND p.workspace_id = t.workspace_id
+    WHERE t.workspace_id = ? AND t.status = 'waiting_input' ORDER BY e.created_at DESC LIMIT 10`).all(workspaceId)).map(record => {
+    const metadata = parseJson(String(record.metadata_json), {} as { options?: Array<{ label?: unknown; answer?: unknown }> });
+    return {
+      taskId: String(record.id), role: record.assigned_role as WorkspaceAgentRole, question: String(record.message), askedAt: String(record.created_at),
+      options: (Array.isArray(metadata.options) ? metadata.options : []).filter(option => typeof option?.label === 'string' && typeof option?.answer === 'string').map(option => ({ label: String(option.label), answer: String(option.answer) })),
+      opportunityTitle: record.opportunity_title == null ? null : String(record.opportunity_title), projectGoal: record.project_goal == null ? null : String(record.project_goal),
+    };
+  });
+  return { active, recent, questions };
+}
+
 export function setProjectStatus(workspaceId: string, projectId: string, status: ProjectStatus): Project {
   requireWorkspace(workspaceId);
   if (!(['active', 'paused', 'completed', 'cancelled'] as ProjectStatus[]).includes(status)) throw new TypeError('Unknown project status.');

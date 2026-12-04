@@ -32,8 +32,10 @@ export function discoveredMapEvents(workspace: WorkspaceSnapshot, city = 'San Fr
     if (!point) return [];
     const local = event.city?.toLowerCase().includes(city.toLowerCase()) ?? false;
     const sources = `${event.sources.length} source${event.sources.length === 1 ? '' : 's'}`;
+    // A pin opens the event's card, so it carries the opportunity's id once the find is in the plan.
+    const linked = workspace.opportunities.find(item => item.evidenceIds.includes(`discovered:${event.id}`));
     return [{
-      ...visual, image: '', id: event.id, kind: 'sponsor', source: 'web', region: local ? 'sf' : 'world', title: event.title, shortTitle: event.title,
+      ...visual, image: event.details?.imageUrl ?? '', id: linked?.id ?? event.id, kind: 'sponsor', source: 'web', region: local ? 'sf' : 'world', title: event.title, shortTitle: event.title,
       reason: `Found on the web · ${sources} · not yet verified`, recommendation: '', coordinates: point.coordinates, city: event.city ?? city,
       dateLabel: event.startsOn ?? 'Date unknown', date: event.startsOn ?? '', venue: event.venue ?? 'Venue unknown', locationNote: point.precisionLabel,
       budget: [], rationale: [], agenda: [], sources: [],

@@ -5,9 +5,11 @@ import type { CreateProjectRequest, ProjectSummary } from '@/lib/contracts/proje
 
 const ACTIVE_KEY = 'growthx:active-project:v1';
 
-async function request<T>(url: string, body?: unknown): Promise<T> {
+export type ProjectControl = 'pause' | 'resume' | 'restart' | 'move';
+
+async function request<T>(url: string, body?: unknown, method?: 'POST' | 'PATCH' | 'DELETE'): Promise<T> {
   const response = await fetch(url, {
-    method: body ? 'POST' : 'GET', cache: 'no-store',
+    method: method ?? (body ? 'POST' : 'GET'), cache: 'no-store',
     headers: { ...workspaceHeaders(), ...(body ? { 'Content-Type': 'application/json' } : {}) },
     body: body ? JSON.stringify(body) : undefined,
   });
@@ -63,5 +65,21 @@ export function useProjects(enabled: boolean, ready: boolean, working: boolean) 
     return data.project;
   }, [refresh, setActiveId]);
 
-  return { projects, active: projects.find(item => item.project.id === activeId) ?? null, activeId, setActiveId, create, refresh, error, clearError: () => setError('') };
+  const update = useCallback(async (id: string, body: { goal?: string; budget?: { amount: number | null; currency: string } }) => {
+    await request(`/api/projects/${encodeURIComponent(id)}`, body, 'PATCH');
+    await refresh();
+  }, [refresh]);
+  /** Stop the agents (pause), resume, start over, or move to a stage. */
+  const control = useCallback(async (id: string, action: ProjectControl, stage?: string) => {
+    const data = await request<{ cancelledTasks: number }>(`/api/projects/${encodeURIComponent(id)}/control`, { action, stage });
+    await refresh();
+    return data.cancelledTasks;
+  }, [refresh]);
+  const remove = useCallback(async (id: string) => {
+    await request(`/api/projects/${encodeURIComponent(id)}`, {}, 'DELETE');
+    if (activeId === id) setActiveId(null);
+    await refresh();
+  }, [refresh, activeId, setActiveId]);
+
+  return { projects, active: projects.find(item => item.project.id === activeId) ?? null, activeId, setActiveId, create, update, control, remove, refresh, error, clearError: () => setError('') };
 }

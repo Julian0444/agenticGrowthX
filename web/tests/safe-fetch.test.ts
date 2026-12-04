@@ -98,7 +98,10 @@ test('responses are limited by status, type, size and time, and reduced to text'
   await assert.rejects(get(() => html('missing', { status: 404 })), /HTTP 404/);
   await assert.rejects(get(() => html('{"a":1}', { type: 'application/json' })), /not HTML or plain text/);
   await assert.rejects(get(() => html('x', { headers: { 'content-length': String(10 * 1024 * 1024) } })), /larger than the allowed limit/);
-  await assert.rejects(get(() => html('a'.repeat(200 * 1024))), /larger than the allowed limit/);
+  await assert.rejects(get(() => html('a'.repeat(2 * 1024 * 1024 + 1))), /larger than the allowed limit/);
+  // A typical modern page (a few hundred KB of inline styles and scripts) is read, then reduced to capped text.
+  const heavy = await get(() => html(`<style>${'a{}'.repeat(80_000)}</style><p>Sponsor contact: sponsors@example.org</p>`));
+  assert.match(heavy.text, /sponsors@example\.org/);
   await assert.rejects(get(() => html('<script>only()</script>')), /no readable text/);
   const slow = (async (_input: URL | RequestInfo, init?: RequestInit) => new Promise<Response>((_resolve, reject) => init?.signal?.addEventListener('abort', () => reject(new Error('aborted'))))) as typeof fetch;
   await assert.rejects(safeFetchPage('https://conf.example.org/', { purpose: 'verify', fetcher: slow, resolve: publicDns, timeoutMs: 20 }), /did not answer in time/);

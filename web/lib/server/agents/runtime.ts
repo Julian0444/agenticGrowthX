@@ -6,8 +6,9 @@ import { AGENT_ROLES } from '../../contracts/agent-workspace';
 import type { EventSummary, ResearchBrief, SearchFilters } from '../../contracts/event-gtm';
 import { getEventDetail, searchEvents } from '@growthx/catalog';
 import type { ClaimedTask, CompleteAgentTaskInput, TimelineEventInput } from '../workspace/repository';
-import { AgentModelRequestError, AgentTaskYield, AnthropicModelClient, type AnthropicContentBlock, type AnthropicMessage, type AnthropicTool, type AgentModelClient } from './model-client';
-import { OpenRouterModelClient, openRouterEnabled } from './openrouter-client';
+import { AgentModelRequestError, AgentTaskYield, type AnthropicContentBlock, type AnthropicMessage, type AnthropicTool, type AgentModelClient } from './model-client';
+import { drivesTask } from './claude-sdk-client';
+import { defaultModelClient, isModelChain, isProviderFailure, markProviderDown, providerDown } from './model-providers';
 import { getRoleDefinition } from './roles';
 import * as workspaceRepository from '../workspace/repository';
 import { groundEventDesign } from '../taste/client';
@@ -16,7 +17,7 @@ import type { EventDesignBrief } from '../../contracts/company-brand';
 import type { ExitCriterionResult, ProjectState } from '../../contracts/project';
 import { PLAYBOOK_EXIT_CRITERIA } from '../pipeline/playbooks';
 import { ToolBudgetExhausted } from '../discovery/budget';
-import { safeFetchPage, type Resolver } from '../discovery/fetch';
+import { safeFetchPage, htmlToText, type Resolver } from '../discovery/fetch';
 import { findSameEvent } from '../discovery/dedupe';
 import { extractEvent, type EventExtraction } from '../discovery/extract';
 import { parseFeed } from '../discovery/feeds';
@@ -148,6 +149,7 @@ interface StagedState {
   stageAdvance: { toStage: string; expectedStage: string } | null;
   /** A question for the user; the task then waits for input. */
   userQuestion: string | null;
+  userOptions: Array<{ label: string; answer: string }>;
   /** Pages Web Scout fetched or rendered, by URL. Bodies are untrusted data. */
   webPages: Map<string, { body: string; text: string; url: string; fetchedAt: string; via: 'fetch' | 'render' }>;
   extractions: Map<string, EventExtraction>;
@@ -182,10 +184,10 @@ const MAX_CANDIDATES = 3;
 const MAX_SAVED_OPPORTUNITIES = 3;
 // Producer builds the full experience; Scout inspects up to three candidates.
 // Lead and Partnerships retain lower role-specific limits.
-const MAX_TOOL_CALLS = 20;
+const MAX_TOOL_CALLS = 40;
 // A three-candidate Scout run can need up to ten serial model turns (search,
 // inspect/save each candidate, stage the Lead follow-up, and finalize).
-const MAX_MODEL_ROUNDS = 12;
+const MAX_MODEL_ROUNDS = 16;
 // Limits for work outside a project. Project work uses its playbook stage limits.
 const MAX_DERIVED_TASKS = 1;
 const MAX_TOTAL_RUN_TASKS = 10;
@@ -203,14 +205,15 @@ interface TaskLimits {
 }
 
 const ROLE_NAMES: Record<WorkspaceAgentRole, string> = { lead: 'Lead', scout: 'Scout', web_scout: 'Web Scout', qualifier: 'Qualifier', prospector: 'Prospector', partnerships: 'Partnerships', producer: 'Producer', campaign: 'Campaign Launcher', analyst: 'Analyst' };
-const MAX_QUALIFICATIONS = 5;
+const MAX_QUALIFICATIONS = 12;
 const MAX_CONTACTS = 5;
 const MAX_OUTBOUND = 8;
 const DAY_MS = 86_400_000;
 const WEB_ROLES: WorkspaceAgentRole[] = ['web_scout', 'prospector'];
 const isScoutRole = (role: WorkspaceAgentRole) => role === 'scout' || role === 'web_scout';
-const MAX_WEB_PAGES = 6;
-const MAX_DISCOVERIES = 3;
+// Enough for eight events plus pages that turn out to be listings or past editions.
+const MAX_WEB_PAGES = 16;
+const MAX_DISCOVERIES = 8;
 
 function currentStage(project: ProjectState) {
   const stage = project.playbook.stages.find(item => item.id === project.project.stage);
@@ -244,7 +247,11 @@ function taskLimits(context: ClaimedAgentTask): TaskLimits {
 /** The deterministic fit of one opportunity. Owned concepts without a catalog event score on what is known. */
 function fitForOpportunity(context: ClaimedAgentTask, opportunity: WorkspaceOpportunity): FitScore {
   const detail = opportunity.catalogEventId ? getEventDetail(opportunity.catalogEventId) : null;
+  // An event found on the web scores from its saved fields and the sponsor tiers on its own pages.
+  const discoveredId = opportunity.evidenceIds.find(item => item.startsWith('discovered:'))?.slice('discovered:'.length);
+  const found = !detail && discoveredId ? listDiscoveredEvents(context.workspaceId).find(item => item.id === discoveredId) : undefined;
   const event: FitEvent = detail ? fitEventFromDetail(detail)
+    : found ? { title: found.title, topics: [], category: null, city: found.city, country: found.country, modality: null, startDate: found.startsOn, endDate: found.endsOn, costs: sponsorTierCosts(listClaims(context.workspaceId, 'discovered_event', found.id)) }
     : { title: opportunity.title, topics: [], category: null, city: null, country: null, modality: null, startDate: null, endDate: null, costs: [] };
   // The catalog has no prices; sponsor tiers found on the event's own pages are the known costs.
   if (opportunity.catalogEventId) {
@@ -253,6 +260,37 @@ function fitForOpportunity(context: ClaimedAgentTask, opportunity: WorkspaceOppo
     }
   }
   return scoreFit({ event, brief: context.brief, budget: context.project?.project.budget ?? null });
+}
+
+/**
+ * What a campaign may state about an event. For an event the client hosts: the
+ * facts the user saved in its draft. For one it will sponsor or attend: the date
+ * and place recorded from the organizer's own page, attributed to that page.
+ */
+function campaignFacts(context: ClaimedAgentTask, opportunity: WorkspaceOpportunity): ConfirmedFacts | null {
+  if (opportunity.action === 'host') return confirmedFacts(context.workspaceId, opportunity.id);
+  const discoveredId = opportunity.evidenceIds.find(item => item.startsWith('discovered:'))?.slice('discovered:'.length);
+  const found = discoveredId ? listDiscoveredEvents(context.workspaceId).find(item => item.id === discoveredId) : undefined;
+  if (!found) return null;
+  return {
+    opportunityId: opportunity.id, draftVersion: 0, title: found.title, date: found.startsOn,
+    location: [...new Set([found.venue, found.city].filter(Boolean))].join(', ') || null, startTime: null, timezone: null,
+    description: `${found.title}, as announced by its organizer on ${new URL(found.url).host}.`, coverImageUrl: null, unconfirmed: { dates: [], venues: [] },
+  };
+}
+
+export const EVENT_ACTION_REF = 'request:event-action';
+
+/** The recorded facts for the task's event when it was found on the web; each value is a claim from the event's own pages. */
+function assignedEventFacts(context: ClaimedAgentTask): Record<string, unknown> | null {
+  const discoveredId = context.opportunity?.evidenceIds.find(item => item.startsWith('discovered:'))?.slice('discovered:'.length);
+  const view = discoveredId ? workspaceRepository.discoveredEventViews(context.workspaceId).find(item => item.id === discoveredId) : undefined;
+  if (!view) return null;
+  return {
+    title: view.title, startsOn: view.startsOn, endsOn: view.endsOn, city: view.city, country: view.country, venue: view.venue, organizer: view.organizer,
+    url: view.url, sources: view.sources.map(item => item.url), conflictingFields: view.conflictingFields, ...view.details,
+    note: 'Recorded from the event\'s own pages and not verified: attribute dates and places to the organizer.',
+  };
 }
 
 function webBudget(context: ClaimedAgentTask): { workspaceId: string; projectId: string | null } {
@@ -469,11 +507,19 @@ function discoveryEffects(context: ClaimedAgentTask, state: StagedState): Comple
     // Other projects that rely on this event are woken; this project's Lead already follows up.
     notifyEventChanges(context.workspaceId, result.event, changedFields(result), discovery.observedAt, { excludeProjectId: projectId });
     const title = result.event.title;
+    // The event becomes a reviewable opportunity, so stage gates and the Qualifier can use it.
+    const action = context.project ? (context.project.playbook.kind === 'host' ? 'attend' as const : 'sponsor' as const) : 'research' as const;
+    const added = workspaceRepository.ensureDiscoveredOpportunity(context.workspaceId, { discoveredEventId: result.event.id, title, catalogEditionId: result.event.catalogEditionId, action });
     const events = [{
-      role: 'web_scout' as const, kind: 'discovery.event_recorded', opportunityId: null,
+      role: 'web_scout' as const, kind: 'discovery.event_recorded', opportunityId: added.opportunity.id as string | null,
       message: result.created ? `Web Scout found an event to review: ${title}. Its fields are unverified claims.` : `Web Scout added a source for ${title}.`,
       metadata: { discoveredEventId: result.event.id, sourceUrl: discovery.extraction.sourceUrl, created: result.created, matchedBy: result.matchedBy, catalogEditionId: result.event.catalogEditionId, claims: result.claims.length },
     }];
+    if (added.created) events.push({
+      role: 'web_scout' as const, kind: 'discovery.opportunity_added', opportunityId: added.opportunity.id,
+      message: `${title} was added to your plan for review.`,
+      metadata: { discoveredEventId: result.event.id, sourceUrl: discovery.extraction.sourceUrl, created: true, matchedBy: result.matchedBy, catalogEditionId: result.event.catalogEditionId, claims: result.claims.length } as never,
+    });
     if (result.conflicts.length) events.push({
       role: 'web_scout' as const, kind: 'discovery.claim_conflict', opportunityId: null,
       message: `Sources disagree on ${result.conflicts.join(', ')} for ${title}; both values are kept as conflicting.`,
@@ -933,6 +979,7 @@ async function toolHandler(
       const question = String(args.question ?? '').trim();
       if (question.length < 10 || question.length > 600) throw new Error('Ask a clear question of 10-600 characters.');
       state.userQuestion = question;
+      state.userOptions = (Array.isArray(args.options) ? args.options : []).slice(0, 4).map(option => ({ label: String((option as { label: unknown }).label).trim().slice(0, 60), answer: String((option as { answer: unknown }).answer).trim().slice(0, 400) })).filter(option => option.label && option.answer);
       return { staged: true, waitingForUser: true, note: 'After you finish, this task waits for the user. Do not stage other work.' };
     }
     case 'findOrgContacts': {
@@ -940,7 +987,8 @@ async function toolHandler(
       const url = canonicalUrl(args.url);
       const page = state.webPages.get(url);
       if (!page) throw new Error('Fetch the page with fetchPage first; contacts are read only from pages fetched in this task.');
-      const organization = String(args.organization ?? '').trim().slice(0, 200);
+      // Names copied from page text can carry HTML entities ("Founders &amp; Operators").
+      const organization = htmlToText(String(args.organization ?? '')).slice(0, 200);
       const host = new URL(page.url).hostname;
       const fromPage = contactsFromPage(page.body || page.text, page.url);
       const suggested = context.web.enrichment ? contactsFromEnrichment(await context.web.enrichment.findContacts({ organization, domain: host }), host) : [];
@@ -1136,8 +1184,9 @@ async function toolHandler(
       if (context.task.assignedRole !== 'campaign') throw new Error('Only Campaign Launcher reads campaign context.');
       const brand = context.store.readCompanyBrand(context.workspaceId);
       const hosted = context.opportunities.filter(item => item.action === 'host').slice(0, 6);
+      const assigned = context.opportunity && context.opportunity.action !== 'host' ? [context.opportunity] : [];
       return {
-        events: hosted.map(item => ({ opportunityId: item.id, title: item.title, state: item.state, facts: confirmedFacts(context.workspaceId, item.id) })),
+        events: [...assigned, ...hosted].map(item => ({ opportunityId: item.id, title: item.title, state: item.state, hostedByClient: item.action === 'host', facts: campaignFacts(context, item) })),
         brandVoice: brand?.analysis ? { summary: brand.analysis.summary, audience: brand.analysis.audience, avoid: brand.analysis.avoid } : null,
         campaigns: listCampaigns(context.workspaceId, { projectId: context.project?.project.id ?? null }).map(item => ({ id: item.id, opportunityId: item.opportunityId, name: item.name, eventDate: item.eventDate, assets: item.assets.map(asset => ({ slot: asset.slotKey, status: asset.status })) })),
         note: 'Only facts.date and facts.location are confirmed. Everything under unconfirmed must not appear in copy.',
@@ -1146,10 +1195,11 @@ async function toolHandler(
     case 'planCampaign': {
       if (context.task.assignedRole !== 'campaign') throw new Error('Only Campaign Launcher plans campaigns.');
       const opportunity = checkOpportunity(context, args.opportunityId);
-      if (opportunity.action !== 'host') throw new Error('Campaigns promote an event the client hosts; this opportunity is not one.');
-      const facts = confirmedFacts(context.workspaceId, opportunity.id);
-      if (!facts) throw new Error('This event has no draft yet. Ask Producer to draft it first.');
-      if (!facts.date) throw new Error(`The event date is not confirmed${facts.unconfirmed.dates.length ? ` (${facts.unconfirmed.dates.join(', ')} is only proposed)` : ''}. The user must confirm it in the event draft before a campaign is dated.`);
+      const facts = campaignFacts(context, opportunity);
+      if (!facts) throw new Error(opportunity.action === 'host' ? 'This event has no draft yet. Ask Producer to draft it first.' : 'This event has no record from its own page yet. Run Check the facts on it first.');
+      if (!facts.date) throw new Error(opportunity.action === 'host'
+        ? `The event date is not confirmed${facts.unconfirmed.dates.length ? ` (${facts.unconfirmed.dates.join(', ')} is only proposed)` : ''}. The user must confirm it in the event draft before a campaign is dated.`
+        : 'The organizer\'s page does not give a date yet, so the campaign cannot be dated.');
       const channels = (Array.isArray(args.channels) ? args.channels : []).filter((item): item is CampaignChannel => CAMPAIGN_CHANNELS.includes(item as CampaignChannel));
       const { slots, skipped } = buildCalendar(facts.date, channels, now());
       if (!slots.length) throw new Error('Every slot for these channels is already in the past.');
@@ -1305,6 +1355,8 @@ async function runModel(
       learnedPreferences: listPreferences(context.workspaceId).map(item => ({ id: item.id, statement: item.statement, evidence: item.evidence })),
       brand: context.store.readCompanyBrand(context.workspaceId),
       assignedOpportunity: context.opportunity,
+      // What the event's own pages say (dates, place, description, price), so copy can use the recorded facts.
+      assignedEvent: assignedEventFacts(context),
       opportunities: context.opportunities.slice(0, 12),
       taskResults: context.tasks.filter(task => task.id !== context.task.id).slice(-8).map(task => ({ role: task.assignedRole, objective: task.objective, status: task.status, result: task.result })),
       inboundEvents: context.events.filter(event => /inbound|reply/i.test(event.kind)).slice(-5).map(event => ({ kind: event.kind, message: event.message, metadata: event.metadata })),
@@ -1319,6 +1371,44 @@ async function runModel(
   let totalCalls = 0;
   let finalResultRepairs = 0;
   const maxCalls = Math.min(MAX_TOOL_CALLS, definition.maxToolCalls);
+  /** One role tool call: schema check, then the handler, which only writes to staged state. */
+  async function runCall(name: string, input: unknown): Promise<{ content: string; isError: boolean }> {
+    const schema = schemaByName.get(name);
+    if (!schema) return { isError: true, content: 'This tool is unavailable to your role.' };
+    const invalid = validateSchema(schema, input);
+    if (invalid || !object(input)) return { isError: true, content: `Invalid tool input: ${invalid ?? 'expected an object'}.` };
+    try {
+      return { isError: false, content: safeJson(await toolHandler(name, input, context, state, fetcher, now), 9_000) };
+    } catch (error) {
+      return { isError: true, content: (error instanceof Error ? error.message : 'Tool failed.').slice(0, 600) };
+    }
+  }
+
+  if (drivesTask(client)) {
+    // The Claude Agent SDK runs the loop; every call still goes through runCall and the same budget.
+    const finalSchema = finalizerSpec(definition.tools)?.input_schema;
+    const firstMessage = messages[0].content;
+    const driven = await client.drive({
+      system: definition.system,
+      prompt: typeof firstMessage === 'string' ? firstMessage : safeJson(firstMessage, 14_000),
+      tools: definition.tools,
+      maxTurns: MAX_MODEL_ROUNDS + 2,
+      execute: async (name, input) => {
+        if (totalCalls >= maxCalls) return { isError: true, content: 'Not run: the tool budget for this task is used up. Call completeTask now with what you have staged and what still needs doing.' };
+        totalCalls += 1;
+        const outcome = await runCall(name, input);
+        const left = maxCalls - totalCalls;
+        const note = left <= 0 ? '\nYour tool budget is now used up. Call completeTask next.' : left <= 3 ? `\n${left} tool call${left === 1 ? '' : 's'} left in this task. Plan to finish with completeTask.` : '';
+        return { ...outcome, content: outcome.content + note };
+      },
+      finish: input => {
+        const invalid = finalSchema ? validateSchema(finalSchema, input) : 'missing schema';
+        return invalid ? `Invalid final result: ${invalid}. Call completeTask again. Use plain strings for every findings and blockers item; do not return objects or nested data.` : null;
+      },
+    });
+    return validateFinalResult(driven.final);
+  }
+
   for (let round = 0; round < MAX_MODEL_ROUNDS; round++) {
     const response = await client.createMessage({ system: definition.system, messages, tools: apiTools, toolChoice: { type: 'auto' } });
     const toolUses = response.content.filter((block): block is Extract<AnthropicContentBlock, { type: 'tool_use' }> => block.type === 'tool_use');
@@ -1349,7 +1439,6 @@ async function runModel(
     messages.push({ role: 'assistant', content: response.content });
     const results: AnthropicContentBlock[] = [];
     for (const [index, call] of toolUses.entries()) {
-      const schema = schemaByName.get(call.name);
       if (index >= allowed && call.name !== 'completeTask') {
         results.push({ type: 'tool_result', tool_use_id: call.id, is_error: true, content: 'Not run: the tool budget for this task is used up.' });
         continue;
@@ -1358,21 +1447,8 @@ async function runModel(
         results.push({ type: 'tool_result', tool_use_id: call.id, is_error: true, content: 'Call completeTask in a separate response after reviewing the other tool results.' });
         continue;
       }
-      if (!schema) {
-        results.push({ type: 'tool_result', tool_use_id: call.id, is_error: true, content: 'This tool is unavailable to your role.' });
-        continue;
-      }
-      const invalid = validateSchema(schema, call.input);
-      if (invalid || !object(call.input)) {
-        results.push({ type: 'tool_result', tool_use_id: call.id, is_error: true, content: `Invalid tool input: ${invalid ?? 'expected an object'}.` });
-        continue;
-      }
-      try {
-        const output = await toolHandler(call.name, call.input, context, state, fetcher, now);
-        results.push({ type: 'tool_result', tool_use_id: call.id, content: safeJson(output, 9_000) });
-      } catch (error) {
-        results.push({ type: 'tool_result', tool_use_id: call.id, is_error: true, content: (error instanceof Error ? error.message : 'Tool failed.').slice(0, 600) });
-      }
+      const outcome = await runCall(call.name, call.input);
+      results.push({ type: 'tool_result', tool_use_id: call.id, content: outcome.content, ...(outcome.isError ? { is_error: true } : {}) });
     }
     const left = maxCalls - totalCalls;
     if (left <= 0) results.push({ type: 'text', text: 'Your tool budget for this task is used up. Call completeTask now, on its own, with what you have staged and what still needs doing.' });
@@ -1391,6 +1467,8 @@ function runStatus(context: ClaimedAgentTask, result: FinalResult, nextTasks: St
 }
 
 function ensureRoleFollowup(context: ClaimedAgentTask, state: StagedState): void {
+  // Work the user started on one event from its panel reports back to them; no Lead review is queued.
+  if (context.task.inputRefs.includes(EVENT_ACTION_REF)) return;
   const hasQueuedLead = context.tasks.some(task => task.id !== context.task.id && task.assignedRole === 'lead'
     && (task.status === 'queued' || task.status === 'running'))
     || state.nextTasks.some(task => task.assignedRole === 'lead');
@@ -1408,6 +1486,13 @@ function ensureRoleFollowup(context: ClaimedAgentTask, state: StagedState): void
     state.nextTasks.push({
       assignedRole: 'lead', opportunityId: state.campaignPlan.opportunityId, opportunityCreateIndex: null, inputRefs: [`brief:${context.briefVersion}`],
       objective: 'Review the campaign calendar and drafted assets, check that they match the confirmed event details, and tell the user what waits for approval.',
+    });
+  }
+  if (context.task.assignedRole === 'producer' && state.draftRevision) {
+    if (state.nextTasks.length >= limits.maxFollowUps) state.nextTasks.pop();
+    state.nextTasks.push({
+      assignedRole: 'lead', opportunityId: state.draftRevision.opportunityId, opportunityCreateIndex: null, inputRefs: [`brief:${context.briefVersion}`],
+      objective: 'Review the concept Producer drafted, check it against the confirmed event details and the stage exit criteria, and decide whether to move on to promotion.',
     });
   }
   if (context.task.assignedRole === 'prospector' && state.contacts.length > 0) {
@@ -1518,17 +1603,35 @@ export async function executeClaimedTask(claim: ClaimedTask, dependencies: Agent
     project: claim.projectId ? store.readProjectState(claim.workspaceId, claim.projectId) : null,
     web: webTools(dependencies, claim.assignedRole),
   };
-  const client = dependencies.client ?? (openRouterEnabled() ? new OpenRouterModelClient() : new AnthropicModelClient());
+  const client = dependencies.client ?? defaultModelClient();
   const fetcher = dependencies.fetcher ?? fetch;
   const now = dependencies.now ?? (() => new Date());
   const role = context.task.assignedRole;
-  const state: StagedState = {
+  const freshState = (): StagedState => ({
     candidates: new Map(), catalogSearchResult: null, evidence: new Map(), fetchedSources: new Map(), sourceFetchAttempts: 0, claims: [], opportunityCreates: [],
     opportunityUpdate: null, draftRevision: null, nextTasks: [], outreachDrafts: [], replySummaries: [], toolEvents: [],
-    stageAdvance: null, userQuestion: null, webPages: new Map(), extractions: new Map(), discoveries: [], fitScores: new Map(), qualifications: [], contactCandidates: new Map(), contacts: [], outbound: [], approvalRequests: [], replyLabels: [], suppressions: [], terms: [], campaignPlan: null, campaignAssets: new Map(), lumaEvents: [], report: null, preferenceChanges: { add: [], retire: [] },
-  };
+    stageAdvance: null, userQuestion: null, userOptions: [], webPages: new Map(), extractions: new Map(), discoveries: [], fitScores: new Map(), qualifications: [], contactCandidates: new Map(), contacts: [], outbound: [], approvalRequests: [], replyLabels: [], suppressions: [], terms: [], campaignPlan: null, campaignAssets: new Map(), lumaEvents: [], report: null, preferenceChanges: { add: [], retire: [] },
+  });
+  let state = freshState();
   try {
-    const result = await runModel(context, state, client, fetcher, now);
+    // A provider-level failure (no login, no credits, an outage) reruns the task on the next
+    // provider from fresh staged state. Nothing was committed, so the rerun is safe.
+    const candidates = isModelChain(client) ? client.clients : [client];
+    let result: FinalResult | undefined;
+    for (const [index, candidate] of candidates.entries()) {
+      const last = index === candidates.length - 1;
+      if (!last && providerDown(candidate.model)) continue;
+      state = freshState();
+      try {
+        result = await runModel(context, state, candidate, fetcher, now);
+        break;
+      } catch (error) {
+        if (last || !isProviderFailure(error)) throw error;
+        markProviderDown(candidate.model);
+        console.warn(`Agent provider ${candidate.model} failed (${error instanceof Error ? error.message.slice(0, 200) : 'error'}); trying ${candidates[index + 1].model}.`);
+      }
+    }
+    if (!result) throw new Error('No agent model provider ran the task.');
     if (role === 'scout' && !state.toolEvents.some(event => event.kind === 'catalog_search')) throw new Error('Scout must perform a catalog search before completing the task.');
     if (role === 'producer' && hasMinimumProducerEvidence(context, state) && !state.draftRevision) throw new Error('There is enough evidence to prepare a private conditional concept; stage a draft revision.');
     if (role === 'partnerships') {
@@ -1577,7 +1680,7 @@ export async function executeClaimedTask(claim: ClaimedTask, dependencies: Agent
         ...(task.opportunityCreateIndex == null ? {} : { opportunityCreateIndex: task.opportunityCreateIndex }),
       })),
       runStatus: runStatus(context, result, state.nextTasks, state.userQuestion),
-      waitForUser: state.userQuestion ? { question: state.userQuestion } : undefined,
+      waitForUser: state.userQuestion ? { question: state.userQuestion, options: state.userOptions } : undefined,
       effects: [...(discoveryEffects(context, state) ?? []), ...contactEffects(context, state), ...outreachEffects(context, state, now()), ...campaignEffects(context, state, now()), ...lumaEffects(context, state, now()), ...learningEffects(context, state)],
       stageAdvance: state.stageAdvance && context.project
         ? { ...state.stageAdvance, projectId: context.project.project.id, criteria: PLAYBOOK_EXIT_CRITERIA } : undefined,

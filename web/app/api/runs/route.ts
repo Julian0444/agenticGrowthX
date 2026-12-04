@@ -1,6 +1,8 @@
 import { NextResponse } from 'next/server';
 import { WorkspaceNotFound, WorkspaceVersionConflict, createRun } from '@/lib/server/workspace/repository';
 import { getWorkspaceForRequest, readBoundedJson } from '@/lib/server/workspace/session';
+import { isEventAction } from '@/lib/contracts/event-actions';
+import { startEventAction } from '@/lib/server/pipeline/event-actions';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -19,6 +21,12 @@ export async function POST(request: Request) {
     if (body.objective !== undefined && (typeof body.objective !== 'string' || body.objective.length > 1200)) return NextResponse.json({ error: 'The request is too long.' }, { status: 400 });
     if (body.projectId !== undefined && body.projectId !== null && (typeof body.projectId !== 'string' || body.projectId.length > 120)) {
       return NextResponse.json({ error: 'projectId is invalid.' }, { status: 400 });
+    }
+    // An action on one event: the server chooses the agent and its instructions.
+    if (body.action !== undefined) {
+      if (!isEventAction(body.action) || typeof body.opportunityId !== 'string') return NextResponse.json({ error: 'A known action and an opportunityId are required.' }, { status: 400 });
+      const started = startEventAction(workspaceId, { action: body.action, opportunityId: body.opportunityId, projectId: (body.projectId as string | null | undefined) ?? null, idempotencyKey: body.idempotencyKey as string | undefined });
+      return NextResponse.json(started, { status: 202 });
     }
     const result = createRun(workspaceId, {
       opportunityId: body.opportunityId as string | undefined,

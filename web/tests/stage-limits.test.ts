@@ -219,7 +219,7 @@ test('askUser makes the task wait for input and blocks other work in the same de
       response([toolUse('done', 'completeTask', { ...finalInput, nextRecommendedAction: 'wait' })]),
     ], requests),
   });
-  assert.deepEqual(completed[0].waitForUser, { question });
+  assert.deepEqual(completed[0].waitForUser, { question, options: [] });
   assert.equal(completed[0].runStatus, 'waiting_input');
   assert.equal(completed[0].nextTasks?.length ?? 0, 0);
   assert.match(String(resultFor(requests, 'after')?.content), /You asked the user a question/);
