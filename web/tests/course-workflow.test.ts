@@ -9,12 +9,13 @@ import type { FeedbackComment } from '../lib/contracts/materials';
 import type { AgentModelClient, AnthropicMessage, AnthropicResponse, AnthropicTool } from '../lib/server/agents/model-client';
 import { schemaProblem } from '../lib/server/course/agent-loop';
 import { sourceMentionsAmount } from '../lib/server/course/checks';
+import { raiseConflictTool, type StagedConflict } from '../lib/server/course/agents';
 import { judgeEvidence } from '../lib/server/course/evidence';
 import { approvePattern, authorizeExecution, editInstruction, enable, InstructionError, readInstruction, transition, withdraw } from '../lib/server/course/instructions';
 import { briefsForRun, CourseRunError, enqueueRun, listPatterns, processRun } from '../lib/server/course/orchestrator';
 import { CourseStubClient } from '../lib/server/course/stub-client';
 import { usageTotals } from '../lib/server/course/usage';
-import { addSource, listMaterials, raiseConflict } from '../lib/server/materials/store';
+import { addSource, listMaterials, raiseConflict, resolveConflict } from '../lib/server/materials/store';
 import { ensurePlaybooks } from '../lib/server/pipeline/playbooks';
 import { createGuestSession, createProject, saveBrief } from '../lib/server/workspace/repository';
 
@@ -213,6 +214,47 @@ test('unknown prices stay unknown, open conflicts are not settled, and review fi
   assert.deepEqual(second.findings.filter(item => item.severity === 'blocking'), []);
   assert.equal(second.content.openConflicts.length, 1, 'the conflict is listed, not resolved');
   assert.equal(second.content.approvedDecisions.length, 0, 'no decision is invented');
+});
+
+test('raiseConflict refuses comments a conflict already covers, open or resolved by a person', () => {
+  const comments = ['a', 'b', 'c', 'd'].map(id => comment(id, null, '1', `Comment ${id}`));
+  const conflict = (id: string, commentIds: string[], status: 'open' | 'resolved') => ({ id, projectId: 'p', summary: 's', commentIds, raisedBy: 'x', status, resolution: status === 'resolved' ? 'Go with b' : null, resolvedBy: null, resolvedAt: null, createdAt: '' });
+  const staged: StagedConflict[] = [];
+  const tool = raiseConflictTool(staged, comments, [conflict('open1', ['a', 'b'], 'open'), conflict('done1', ['c', 'd'], 'resolved')]);
+  assert.throws(() => tool.handle({ commentIds: ['a', 'b'], summary: 'Tone again' }), /already recorded and open \(open1\)/);
+  assert.throws(() => tool.handle({ commentIds: ['d', 'c'], summary: 'Tone again' }), /already resolved this conflict \(done1\): Go with b/);
+  assert.deepEqual(tool.handle({ commentIds: ['a', 'c'], summary: 'A new disagreement' }), { staged: true });
+  assert.throws(() => tool.handle({ commentIds: ['c', 'a'], summary: 'Same again' }), /already raised a conflict covering these comments/);
+  assert.equal(staged.length, 1);
+});
+
+test('after a person resolves a conflict, rewriting the brief does not reopen it', async (t) => {
+  const { workspaceId, projectId, current } = setup(t);
+  const [maya, leo, ana] = current;
+  const raised = raiseConflict(workspaceId, { projectId, commentIds: [maya.id, leo.id], summary: 'Shorten or keep the intro', raisedBy: 'workflow_agent' });
+  resolveConflict(workspaceId, raised.id, { resolution: 'Go with Leo: keep the long intro.', resolvedBy: 'guest:user_1' });
+  let workflowData = '';
+  let refusal = '';
+  const client = new ScriptedClient((tools, call, messages) => {
+    if (tools.includes('finishReview')) return noFindings;
+    if (call === 1) {
+      workflowData = JSON.stringify(messages[0].content);
+      return toolCall('raiseConflict', { commentIds: [maya.id, leo.id], summary: 'Maya and Leo disagree about the intro' });
+    }
+    const last = messages.at(-1)?.content;
+    refusal = Array.isArray(last) ? String((last[0] as { content?: unknown }).content ?? '') : '';
+    return brief([{ change: 'Keep the long intro, as decided', commentIds: [leo.id] }, { change: 'Venue on its own line', commentIds: [ana.id] }]);
+  });
+  const run = await processRun(workspaceId, enqueueRun(workspaceId, projectId, { kind: 'consolidate', configuration: 'team' }).id, { client });
+  assert.match(workflowData, /resolvedConflicts/, 'the Workflow agent is told what a person settled');
+  assert.match(refusal, /A person already resolved this conflict/);
+  const conflicts = listMaterials(workspaceId, projectId).conflicts;
+  assert.equal(conflicts.length, 1, 'no duplicate conflict');
+  assert.equal(conflicts[0].status, 'resolved');
+  const [only] = briefsForRun(workspaceId, run.id);
+  assert.equal(only.outputStatus, 'PASSED');
+  assert.equal(only.content.openConflicts.length, 0);
+  assert.equal(only.content.resolvedConflicts.length, 1);
 });
 
 test('the single-agent configuration has no Review agent and records its own patterns', async (t) => {

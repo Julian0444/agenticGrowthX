@@ -180,6 +180,7 @@ async function consolidationAttempt(workspaceId: string, projectId: string, runI
     thisCampaignComments: commentView(currentComments(materials)),
     ...(single ? { feedbackHistory: commentView(materials.comments.filter(comment => comment.campaignLabel !== null)) } : {}),
     openConflicts: materials.conflicts.filter(item => item.status === 'open').map(item => ({ id: item.id, summary: item.summary, commentIds: item.commentIds })),
+    resolvedConflicts: materials.conflicts.filter(item => item.status === 'resolved').map(item => ({ id: item.id, summary: item.summary, commentIds: item.commentIds, resolution: item.resolution, resolvedBy: 'a person' })),
     decisions: materials.decisions.map(item => ({ id: item.id, question: item.question, status: item.status, decision: item.decision })),
     sources: sourceView(materials),
     ...(previousFindings.length ? { reviewFindingsToFix: previousFindings } : {}),
@@ -189,7 +190,7 @@ async function consolidationAttempt(workspaceId: string, projectId: string, runI
     system: single ? SINGLE_AGENT_PROMPT : WORKFLOW_CONSOLIDATION_PROMPT,
     task: single ? 'Do the whole job: look for repeated steps in the history, then write the revision brief for this campaign.' : 'Write the revision brief for this campaign\'s invitation feedback.',
     data,
-    tools: [...(single ? [proposePatternTool(patterns)] : []), raiseConflictTool(conflicts, materials.comments), submitBriefTool(result)],
+    tools: [...(single ? [proposePatternTool(patterns)] : []), raiseConflictTool(conflicts, materials.comments, materials.conflicts), submitBriefTool(result)],
     finishTool: 'submitRevisionBrief',
     budget: options.budget ?? DEFAULT_BUDGET,
   });
@@ -215,7 +216,12 @@ async function review(workspaceId: string, projectId: string, runId: string, con
 function commitAttempt(workspaceId: string, projectId: string, runId: string, instructionVersionId: string | null, attempt: number, staged: Attempt, at: string): { briefId: string; content: RevisionBriefContent; checks: StagedFinding[] } {
   return withTransaction(() => {
     if (instructionVersionId) authorizeExecution(workspaceId, instructionVersionId, projectId);
-    for (const conflict of staged.conflicts) raiseConflict(workspaceId, { projectId, commentIds: conflict.commentIds, summary: conflict.summary, raisedBy: 'workflow_agent' }, at);
+    // Re-read inside the transaction: a person may have raised or resolved a conflict on these comments meanwhile.
+    const existing = listMaterials(workspaceId, projectId).conflicts;
+    for (const conflict of staged.conflicts) {
+      if (existing.some(item => conflict.commentIds.every(id => item.commentIds.includes(id)))) continue;
+      raiseConflict(workspaceId, { projectId, commentIds: conflict.commentIds, summary: conflict.summary, raisedBy: 'workflow_agent' }, at);
+    }
     const materials = listMaterials(workspaceId, projectId);
     const content = buildContent(staged.brief, materials, null);
     db().prepare(`UPDATE revision_briefs SET output_status = 'superseded', updated_at = ? WHERE run_id = ? AND output_status = 'in_review'`).run(at, runId);

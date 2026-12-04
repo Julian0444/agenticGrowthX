@@ -1,5 +1,5 @@
 import type { RevisionBriefContent } from '../../contracts/course';
-import type { FeedbackComment, ProjectMaterials } from '../../contracts/materials';
+import type { ConflictRecord, FeedbackComment, ProjectMaterials } from '../../contracts/materials';
 import { tool, type LoopTool } from './agent-loop';
 import { AUTOMATION_TYPE } from './evidence';
 
@@ -18,20 +18,21 @@ Rules:
 export const WORKFLOW_CONSOLIDATION_PROMPT = `You are the Workflow agent of GrowthX running an approved automation: consolidate this campaign's feedback on the invitation draft into a revision brief.
 Rules:
 - Group related comments by theme, combine duplicates, and list each requested change with the ids of the comments it comes from. Every change and checklist item must cite at least one comment id that exists.
-- Comments that contradict each other are a conflict: if two or more comments disagree and no conflict covers them yet, call raiseConflict. Never pick a side and never turn a conflicted comment into a requested change; people settle disagreements.
-- Only decisions a person has recorded count as decided. Do not invent approvals.
+- Comments that contradict each other are a conflict: if two or more comments disagree and no conflict covers them yet, call raiseConflict. Never pick a side and never turn a comment in an open conflict into a requested change; people settle disagreements.
+- resolvedConflicts were settled by a person. Never raise them again; follow the person's resolution, citing the comments it chose.
+- Only decisions a person has recorded count as decided, and a conflict a person resolved counts as one. Do not invent approvals.
 - Costs: list cost items mentioned in the materials. A cost is "known" only when a saved source states the amount; cite that source id. Otherwise set status "unknown" and amount null. Never treat an unknown price as free or zero.
 - If review findings are included, fix every blocking finding.
 Finish by calling submitRevisionBrief.`;
 
 export const REVIEW_PROMPT = `You are the Review agent of GrowthX. Check a revision brief written by the Workflow agent before a person relies on it.
-Check: that every change is supported by the cited comments; that nothing in an open conflict is treated as settled; that only recorded decisions are called approved; that budget and costs are not invented (unknown stays unknown); that no comment of this campaign is silently dropped.
+Check: that every change is supported by the cited comments; that nothing in an open conflict is treated as settled; that only recorded decisions are called approved (a conflict listed in resolvedConflicts was resolved by a person and counts as recorded); that budget and costs are not invented (unknown stays unknown); that no comment of this campaign is silently dropped.
 Severity: "blocking" for fabricated evidence, budget violations, invented approvals, or unresolved conflicts presented as settled. "warning" for unknown prices that are correctly marked, weak evidence, optional missing information, or style.
 Automated checks have already run; their results are included. Add only problems they did not already report, each with specific evidence (comment ids or the brief text). You cannot approve, resolve or decide anything. Call addFinding for each problem, then finishReview.`;
 
 export const SINGLE_AGENT_PROMPT = `You are a single GrowthX agent doing the whole job alone.
 1. Look for steps the team repeats across campaigns or review rounds in the feedback history and, if the evidence supports it, call proposePattern (automation type "${AUTOMATION_TYPE}" only; quote comment excerpts verbatim; at least two examples from separate campaigns or rounds).
-2. Consolidate this campaign's feedback into a revision brief, following these rules: cite comment ids for every change; raise a conflict instead of choosing between contradicting comments; only recorded decisions count as decided; a cost is known only if a saved source states it, otherwise unknown with amount null.
+2. Consolidate this campaign's feedback into a revision brief, following these rules: cite comment ids for every change; raise a conflict instead of choosing between contradicting comments, but never raise one a person already resolved; only recorded decisions and person-resolved conflicts count as decided; a cost is known only if a saved source states it, otherwise unknown with amount null.
 Finish by calling submitRevisionBrief.`;
 
 const ids = { type: 'array', items: { type: 'string', maxLength: 80 }, maxItems: 30 };
@@ -64,8 +65,11 @@ export const finishAnalysisTool: LoopTool = {
   handle: () => ({ ok: true }),
 };
 
-export function raiseConflictTool(staged: StagedConflict[], comments: FeedbackComment[]): LoopTool {
+export function raiseConflictTool(staged: StagedConflict[], comments: FeedbackComment[], existing: ConflictRecord[] = []): LoopTool {
   const known = new Set(comments.map(comment => comment.id));
+  // A conflict already covering every one of these comments is never raised again:
+  // an open one is waiting for a person, and a resolved one was settled by a person.
+  const covering = (ids: string[]) => existing.find(conflict => ids.every(id => conflict.commentIds.includes(id)));
   return {
     spec: tool('raiseConflict', 'Record that two or more comments contradict each other. People resolve it; you never pick a side.', {
       commentIds: { ...ids, minItems: 2 }, summary: { type: 'string', minLength: 5, maxLength: 600 },
@@ -75,6 +79,10 @@ export function raiseConflictTool(staged: StagedConflict[], comments: FeedbackCo
       if (commentIds.length < 2) throw new Error('A conflict needs at least two different comments.');
       const missing = commentIds.filter(id => !known.has(id));
       if (missing.length) throw new Error(`Unknown comment ids: ${missing.join(', ')}.`);
+      const covered = covering(commentIds);
+      if (covered?.status === 'resolved') throw new Error(`A person already resolved this conflict (${covered.id}): ${covered.resolution ?? 'resolved'}. It is settled; do not raise it again.`);
+      if (covered) throw new Error(`This conflict is already recorded and open (${covered.id}). Leave it for a person.`);
+      if (staged.some(item => commentIds.every(id => item.commentIds.includes(id)))) throw new Error('You already raised a conflict covering these comments.');
       staged.push({ commentIds, summary: String(input.summary) });
       return { staged: true };
     },
