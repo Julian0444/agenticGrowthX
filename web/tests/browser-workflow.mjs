@@ -44,34 +44,44 @@ try {
 
   await page.getByRole('button', { name: 'Materials' }).click();
   const dialog = page.getByRole('dialog', { name: 'Materials' });
-  await dialog.getByRole('heading', { name: 'Materials.' }).waitFor();
+  await dialog.getByRole('heading', { name: 'Feedback to revision brief.' }).waitFor();
+  const nextStep = dialog.getByRole('region', { name: 'Next step' });
   await dialog.locator('input[type=file]').setInputFiles({ name: 'history.csv', mimeType: 'text/csv', buffer: Buffer.from(history) });
   await dialog.getByText('Saved history.csv.').waitFor();
   await dialog.locator('input[type=file]').setInputFiles({ name: 'this-round.csv', mimeType: 'text/csv', buffer: Buffer.from(current) });
   await dialog.getByText('Saved this-round.csv.').waitFor();
 
-  const automation = dialog.getByRole('region', { name: 'Automation' });
-  assert.equal(await automation.getByRole('button', { name: 'Write revision brief' }).isDisabled(), true, 'nothing runs before approval');
-  await automation.getByRole('button', { name: 'Find repeated steps' }).click();
-  await automation.getByText(/Analysis: done/).waitFor({ timeout: 60_000 });
-  await automation.getByText(/Enough evidence to approve · Seen in [23] separate campaigns/).waitFor();
+  // One next step at a time; nothing can be written before a person approves.
+  assert.equal(await nextStep.getByRole('button', { name: /Write revision brief/ }).count(), 0, 'nothing runs before approval');
+  await nextStep.getByRole('button', { name: 'Find repeated steps' }).click();
+  await nextStep.getByText(/^Your team repeats this step/).waitFor({ timeout: 60_000 });
+  await nextStep.getByText(/Seen in [23] separate campaigns/).waitFor();
+  assert.equal(await nextStep.getByRole('button', { name: /Write revision brief/ }).count(), 0, 'suggested but not approved');
 
-  await automation.getByRole('button', { name: 'Approve as instruction' }).click();
-  await automation.getByText(/^approved$/).waitFor();
-  assert.equal(await automation.getByRole('button', { name: 'Write revision brief' }).isDisabled(), true, 'approved but not enabled here');
-  await automation.getByRole('button', { name: 'Enable here' }).click();
-  await automation.getByText('approved · enabled for this project').waitFor();
-
-  await automation.getByRole('button', { name: 'Write revision brief' }).click();
-  await automation.getByText(/Revision brief: done/).waitFor({ timeout: 60_000 });
-  await automation.getByText('Passed review').waitFor();
-  assert.match(await automation.innerText(), /Put the venue address on its own line/);
+  await nextStep.getByRole('button', { name: 'Approve and turn on' }).click();
+  await nextStep.getByRole('button', { name: 'Write revision brief' }).click();
+  await nextStep.getByText('Checked by the Review agent: passed').waitFor({ timeout: 60_000 });
+  assert.match(await nextStep.innerText(), /Put the venue address on its own line/);
   await page.screenshot({ path: 'test-results/workflow-brief.png' });
 
-  // Disable stops it from running again.
+  // Any reached step can be reopened, and feedback can be added mid-flow.
+  await nextStep.getByRole('button', { name: '+ Add feedback' }).click();
+  const earlier = dialog.getByRole('region', { name: 'Earlier step' });
+  await earlier.getByRole('heading', { name: 'Add more feedback' }).waitFor();
+  await earlier.getByRole('button', { name: 'Back to the next step' }).click();
+  await dialog.getByRole('list', { name: 'Steps' }).getByRole('button', { name: /The step your team repeats|Approve the repeated step/ }).click();
+  await earlier.getByRole('heading', { name: 'The step your team repeats' }).waitFor();
+  await earlier.getByRole('button', { name: 'Back to the next step' }).click();
+  await nextStep.waitFor();
+
+  // Disable stops it from running again, and the next step says how to restore it.
+  await dialog.locator('details > summary').filter({ hasText: 'Instructions and history' }).click();
+  const automation = dialog.getByRole('region', { name: 'Automation' });
+  await automation.getByText('approved · on for this project').waitFor();
   await automation.getByRole('button', { name: 'Disable' }).click();
   await automation.getByText(/^disabled/).waitFor();
-  assert.equal(await automation.getByRole('button', { name: 'Write revision brief' }).isDisabled(), true);
+  await nextStep.getByText('The approved instruction is turned off').waitFor();
+  assert.equal(await nextStep.getByRole('button', { name: /Write/ }).count(), 0);
 
   assert.deepEqual(runtimeErrors, []);
   process.stdout.write('Workflow browser check passed: suggestion with evidence, approved and enabled by a person, revision brief reviewed, disable stops it.\n');

@@ -39,9 +39,14 @@ try {
   // Upload a feedback CSV: each row becomes a comment, grouped by campaign, round and draft.
   await page.getByRole('button', { name: 'Materials' }).click();
   const dialog = page.getByRole('dialog', { name: 'Materials' });
-  await dialog.getByRole('heading', { name: 'Materials.' }).waitFor();
+  await dialog.getByRole('heading', { name: 'Feedback to revision brief.' }).waitFor();
+  const nextStep = dialog.getByRole('region', { name: 'Next step' });
+  await nextStep.getByText('Start by adding feedback').waitFor();
   await dialog.locator('input[type=file]').setInputFiles({ name: 'spring-review.csv', mimeType: 'text/csv', buffer: Buffer.from(csv) });
   await dialog.getByText('Saved spring-review.csv.').waitFor();
+  await nextStep.getByText('Find the step your team repeats').waitFor();
+  const section = name => dialog.locator('details > summary').filter({ hasText: name });
+  await section(/^Feedback/).click();
   const feedback = dialog.getByRole('region', { name: 'Feedback comments' });
   await feedback.getByText('Spring summit · round 1 · invite v1').waitFor();
   assert.equal(await feedback.getByRole('checkbox').count(), 3);
@@ -55,16 +60,17 @@ try {
   await feedback.getByRole('checkbox', { name: 'Select comment by Leo' }).check();
   await feedback.getByLabel('Conflict summary or decision question').fill('Shorten the intro or keep the long story?');
   await feedback.getByRole('button', { name: 'Flag conflict' }).click();
+  await section('Conflicts and decisions').click();
   const conflicts = dialog.getByRole('region', { name: 'Conflicts' });
   await conflicts.getByText('Shorten the intro or keep the long story?').waitFor();
-  assert.match(await conflicts.innerText(), /1 open/);
+  assert.match(await section('Conflicts and decisions').innerText(), /1 open/);
   assert.match(await conflicts.innerText(), /Leo: “Keep the long intro; sponsors liked the story\.”/);
   await page.screenshot({ path: 'test-results/materials-conflict.png' });
 
   await conflicts.getByLabel('Resolution').fill('Shorten it and keep one line of the story.');
   await conflicts.getByRole('button', { name: 'Resolve conflict' }).click();
   await conflicts.getByText('Resolved by a person: Shorten it and keep one line of the story.').waitFor();
-  assert.match(await conflicts.innerText(), /0 open/);
+  assert.match(await section('Conflicts and decisions').innerText(), /0 open/);
   assert.match(await conflicts.innerText(), /Maya: “Shorten the intro, it buries the date\.”/, 'the original comments stay visible');
 
   assert.deepEqual(runtimeErrors, []);
