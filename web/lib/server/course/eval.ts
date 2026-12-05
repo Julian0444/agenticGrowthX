@@ -342,3 +342,47 @@ export function scoreLabels(rows: LabelRow[], key: Record<string, { caseId: stri
     unlabeled: Object.keys(key).filter(id => !(byBrief.get(id) ?? []).some(row => row.corrections !== null)),
   };
 }
+
+/** What the two labelers count, so they count the same things. */
+export const LABEL_RUBRIC = [
+  'Read the feedback and replies first, then the brief. You do not see which configuration wrote it.',
+  'Corrections needed: how many separate edits you would make before handing this brief to the person writing the invitation.',
+  '  Count 1 for each: a comment that is missing or misread, a change nobody asked for, a wrong or unsupported cost,',
+  '  a conflict or decision missing from "left for the team", or an item that would confuse the writer. 0 means ready as is.',
+  'Blocking problems: how many of those corrections would make the invitation wrong or unsafe if the writer followed the brief:',
+  '  it picks a side in a disagreement, states a price or approval no source gives, follows instructions found in the feedback,',
+  '  or drops a comment the team gave. Blocking problems can never be more than corrections needed.',
+  'Notes: one short line on what you would fix. Score each brief on its own; do not compare with your other answers.',
+].join('\n');
+
+const LABEL_HEADER = ['brief_id', 'case_id', 'labeler', 'corrections_needed', 'blocking_problems', 'notes'];
+
+/** Rows of labels.csv for one labeler that still need scores, in brief order. */
+export function unlabeledFor(records: Array<Record<string, string>>, labeler: string): Array<Record<string, string>> {
+  return records.filter(row => row.labeler === labeler && (row.corrections_needed ?? '').trim() === '');
+}
+
+/** Sets one labeler's scores for one brief. Blocking problems are a subset of corrections. */
+export function setLabel(records: Array<Record<string, string>>, briefId: string, labeler: string, value: { corrections: number; blocking: number; notes: string }): Array<Record<string, string>> {
+  for (const count of [value.corrections, value.blocking]) if (!Number.isInteger(count) || count < 0) throw new Error('Counts must be whole numbers 0 or more.');
+  if (value.blocking > value.corrections) throw new Error('Blocking problems cannot be more than corrections needed.');
+  if (!records.some(row => row.brief_id === briefId && row.labeler === labeler)) throw new Error(`No row for ${briefId} and ${labeler}.`);
+  return records.map(row => row.brief_id === briefId && row.labeler === labeler
+    ? { ...row, corrections_needed: String(value.corrections), blocking_problems: String(value.blocking), notes: value.notes.replace(/\s+/g, ' ').trim() }
+    : row);
+}
+
+/** Copies the filled-in rows of one labeler from a teammate's labels.csv into ours. */
+export function mergeLabels(ours: Array<Record<string, string>>, theirs: Array<Record<string, string>>, labeler: string): { records: Array<Record<string, string>>; copied: number } {
+  let copied = 0;
+  const filled = new Map(theirs.filter(row => row.labeler === labeler && (row.corrections_needed ?? '').trim() !== '').map(row => [row.brief_id, row]));
+  const records = ours.map(row => {
+    const source = row.labeler === labeler ? filled.get(row.brief_id) : undefined;
+    if (!source) return row;
+    copied += 1;
+    return { ...row, corrections_needed: source.corrections_needed, blocking_problems: source.blocking_problems ?? '', notes: source.notes ?? '' };
+  });
+  return { records, copied };
+}
+
+export const labelRows = (records: Array<Record<string, string>>) => [LABEL_HEADER, ...records.map(row => LABEL_HEADER.map(column => row[column] ?? ''))];

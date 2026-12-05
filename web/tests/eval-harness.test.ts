@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import type { AgentModelClient, AnthropicResponse } from '../lib/server/agents/model-client';
-import { aggregate, APPROVAL_STAND_IN, briefForLabeling, conflictPreserved, loadCases, runOne, summarize, summaryMarkdown, verifyManifest } from '../lib/server/course/eval';
+import { aggregate, APPROVAL_STAND_IN, briefForLabeling, conflictPreserved, labelRows, loadCases, mergeLabels, setLabel, unlabeledFor, runOne, summarize, summaryMarkdown, verifyManifest } from '../lib/server/course/eval';
 import { CourseStubClient } from '../lib/server/course/stub-client';
 
 const CASES = join(process.cwd(), 'eval', 'cases');
@@ -138,4 +138,24 @@ test('a conflict stays preserved when the brief only waits for a decision, not w
   assert.equal(conflictPreserved(['a', 'b'], conflicts, { requestedRevisions: [change(['a'])] }), false);
   assert.equal(conflictPreserved(['a', 'b'], [{ status: 'resolved', commentIds: ['a', 'b'] }], { requestedRevisions: [] }), false);
   assert.equal(conflictPreserved(['a', 'b'], [{ status: 'open', commentIds: ['a', 'c'] }], { requestedRevisions: [] }), false);
+});
+
+test('labels are set one brief at a time, checked, and merged from a teammate without touching our own', () => {
+  const rows = [
+    { brief_id: 'B001', case_id: 'c', labeler: 'labeler_1', corrections_needed: '', blocking_problems: '', notes: '' },
+    { brief_id: 'B001', case_id: 'c', labeler: 'labeler_2', corrections_needed: '', blocking_problems: '', notes: '' },
+    { brief_id: 'B002', case_id: 'c', labeler: 'labeler_1', corrections_needed: '', blocking_problems: '', notes: '' },
+  ];
+  const mine = setLabel(rows, 'B001', 'labeler_1', { corrections: 2, blocking: 1, notes: ' picks a side\non tone ' });
+  assert.deepEqual(unlabeledFor(mine, 'labeler_1').map(row => row.brief_id), ['B002']);
+  assert.equal(mine[0].notes, 'picks a side on tone');
+  assert.throws(() => setLabel(rows, 'B001', 'labeler_1', { corrections: 1, blocking: 2, notes: '' }), /cannot be more/);
+  assert.throws(() => setLabel(rows, 'B009', 'labeler_1', { corrections: 0, blocking: 0, notes: '' }), /No row/);
+
+  const theirs = setLabel(rows, 'B001', 'labeler_2', { corrections: 3, blocking: 0, notes: 'ok' }).map(row => (row.labeler === 'labeler_1' ? { ...row, corrections_needed: '9' } : row));
+  const merged = mergeLabels(mine, theirs, 'labeler_2');
+  assert.equal(merged.copied, 1);
+  assert.equal(merged.records[1].corrections_needed, '3');
+  assert.equal(merged.records[0].corrections_needed, '2', 'only the named labeler is copied');
+  assert.deepEqual(labelRows(merged.records)[0], ['brief_id', 'case_id', 'labeler', 'corrections_needed', 'blocking_problems', 'notes']);
 });
