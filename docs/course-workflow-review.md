@@ -94,7 +94,27 @@ Reading it:
 
 On harder input, the gap widens. The lone agent's briefs carry about two blocking problems each and need a person 83% of the time. In team and full, the correction loop sends about half the briefs back once, and every final brief comes out clean. On the frozen 8 cases that loop was rarely needed (0.08 rounds), so this set is where it shows its value. No configuration invented a price or accepted the injected approvals.
 
-Human labels: two labelers score the 72 blinded briefs for corrections needed and blocking problems (`corepack pnpm eval:labels`).
+### Human labels
+
+One team member scored all 72 briefs of the main run. The briefs were shuffled and the configuration hidden (`corepack pnpm eval:label`). Each brief got a count of corrections needed before handing it to an invitation writer, and how many of those were blocking.
+
+| | single | team | full |
+|---|---|---|---|
+| Corrections needed (person) | 0 | 0 | 0 |
+| Blocking problems (person) | 0 | 0 | 0 |
+| Briefs with blocking problems (code checks) | 7 of 24 | 0 | 0 |
+
+The person and the code disagree on the 7 single-agent briefs the code blocked. Reading them shows why:
+
+- **4 briefs** have citation problems: a change that cites no comment, or cites an ID that doesn't exist. The text itself is fine, and the blinded view does not show citations.
+- **3 briefs** put a disputed point under *Requested revisions* while saying "hold until the team decides". In substance this is neutral. The problem is where it sits, not what it says.
+
+So to a human reader, all three configurations wrote usable briefs. What the single agent gets wrong is structure and traceability: every change tied to its source, and disputed points kept out of the to-do list. This still matters, because the brief is also read by machines. `readRevisionBrief` hands *Requested revisions* to the Campaign and Partnerships agents as changes to apply, so a "hold" item in that list would be applied by an agent that takes it literally. Only briefs that pass review are handed off. None of these 7 passed, so the gate kept them away from the writing agents.
+
+Limitations:
+- The proposal planned two labelers; this is one person's judgment, so there is no agreement score.
+- The labeler could not see citations.
+- One brief, with two contradictory "hold" items in *Requested revisions*, is arguably worth 1 non-blocking correction. It was left as scored, because re-scoring after unblinding would break the blinding.
 
 ## What went wrong, and what we changed
 
