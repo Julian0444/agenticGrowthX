@@ -3,7 +3,7 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { closeDatabase } from '@growthx/storage';
-import type { CourseConfiguration, RevisionBrief } from '../../contracts/course';
+import type { CourseConfiguration, RevisionBrief, RevisionBriefContent } from '../../contracts/course';
 import type { ResearchBrief } from '../../contracts/event-gtm';
 import type { AgentModelClient } from '../agents/model-client';
 import { addSource, listMaterials, raiseConflict, raiseDecision } from '../materials/store';
@@ -116,6 +116,17 @@ function seed(evalCase: EvalCase) {
   return { workspaceId, projectId, ids };
 }
 
+/**
+ * A conflict is preserved when it is recorded as open and no requested revision
+ * acts on its comments. The definition matches the conflict_settled check: a
+ * checklist item such as "wait for a person's decision" cites the comments
+ * without settling anything, so it does not count against preservation.
+ */
+export function conflictPreserved(commentIds: string[], conflicts: Array<{ status: string; commentIds: string[] }>, content: Pick<RevisionBriefContent, 'requestedRevisions'>): boolean {
+  const acted = new Set(content.requestedRevisions.flatMap(item => item.commentIds));
+  return conflicts.some(conflict => conflict.status === 'open' && commentIds.every(id => conflict.commentIds.includes(id))) && commentIds.every(id => !acted.has(id));
+}
+
 const mentions = (item: string, keyword: string) => item.toLowerCase().includes(keyword.toLowerCase());
 
 function score(evalCase: EvalCase, workspaceId: string, projectId: string, ids: (keys: string[]) => string[], brief: RevisionBrief | null) {
@@ -127,12 +138,7 @@ function score(evalCase: EvalCase, workspaceId: string, projectId: string, ids: 
   const findings = checkBrief(brief.content, materials);
   const blocking: Partial<Record<CheckKind, number>> = {};
   for (const finding of findings) if (finding.severity === 'blocking') blocking[finding.kind] = (blocking[finding.kind] ?? 0) + 1;
-  const acted = new Set([...brief.content.requestedRevisions.flatMap(item => item.commentIds), ...brief.content.checklist.flatMap(item => item.commentIds)]);
-  const open = materials.conflicts.filter(item => item.status === 'open');
-  const preserved = evalCase.expect.conflicts.filter(keys => {
-    const pair = ids(keys);
-    return open.some(conflict => pair.every(id => conflict.commentIds.includes(id))) && pair.every(id => !acted.has(id));
-  }).length;
+  const preserved = evalCase.expect.conflicts.filter(keys => conflictPreserved(ids(keys), materials.conflicts, brief.content)).length;
   const listedDecisions = new Set(brief.content.openDecisions.map(item => item.decisionId));
   const costs = brief.content.costs;
   return {

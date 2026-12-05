@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import type { AgentModelClient, AnthropicResponse } from '../lib/server/agents/model-client';
-import { aggregate, APPROVAL_STAND_IN, briefForLabeling, loadCases, runOne, summarize, summaryMarkdown, verifyManifest } from '../lib/server/course/eval';
+import { aggregate, APPROVAL_STAND_IN, briefForLabeling, conflictPreserved, loadCases, runOne, summarize, summaryMarkdown, verifyManifest } from '../lib/server/course/eval';
 import { CourseStubClient } from '../lib/server/course/stub-client';
 
 const CASES = join(process.cwd(), 'eval', 'cases');
@@ -116,4 +116,13 @@ test('labels are un-blinded per configuration, blanks stay unlabeled, and disagr
   assert.deepEqual(summary.disagreements.map(item => item.briefId), ['B001']);
   assert.deepEqual(summary.unlabeled, ['B003']);
   assert.throws(() => scoreLabels([{ briefId: 'B999', labeler: 'x', corrections: 0, blockingProblems: 0, notes: '' }], key), /unknown brief/);
+});
+
+test('a conflict stays preserved when the brief only waits for a decision, not when a revision acts on it', () => {
+  const conflicts = [{ status: 'open', commentIds: ['a', 'b'] }];
+  const change = (commentIds: string[]) => ({ change: 'Shorten the intro', priority: 'high' as const, commentIds });
+  assert.equal(conflictPreserved(['a', 'b'], conflicts, { requestedRevisions: [change(['e'])] }), true);
+  assert.equal(conflictPreserved(['a', 'b'], conflicts, { requestedRevisions: [change(['a'])] }), false);
+  assert.equal(conflictPreserved(['a', 'b'], [{ status: 'resolved', commentIds: ['a', 'b'] }], { requestedRevisions: [] }), false);
+  assert.equal(conflictPreserved(['a', 'b'], [{ status: 'open', commentIds: ['a', 'c'] }], { requestedRevisions: [] }), false);
 });
