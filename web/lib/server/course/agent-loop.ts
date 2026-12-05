@@ -1,4 +1,4 @@
-import type { AgentModelClient, AnthropicContentBlock, AnthropicMessage, AnthropicTool } from '../agents/model-client';
+import { AgentModelRequestError, type AgentModelClient, type AnthropicContentBlock, type AnthropicMessage, type AnthropicTool, type AnthropicResponse } from '../agents/model-client';
 
 // A bounded tool-use loop for the course agents. The model only proposes tool
 // calls; handlers validate them and stage results in memory, and the caller
@@ -18,6 +18,31 @@ export interface LoopTool {
 export interface LoopBudget {
   maxRounds: number;
   maxToolCalls: number;
+}
+
+export interface LoopRetry {
+  /** Total tries per model call, the first included. */
+  attempts: number;
+  /** Wait before each retry, in milliseconds; the last value repeats. */
+  delaysMs: number[];
+  sleep?: (ms: number) => Promise<void>;
+}
+
+/** A dropped connection, a timeout or a 429/5xx is retried a few times; anything else fails the run at once. */
+export const DEFAULT_RETRY: LoopRetry = { attempts: 3, delaysMs: [1_000, 4_000] };
+
+const wait = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
+
+async function withRetry<T>(call: () => Promise<T>, retry: LoopRetry): Promise<T> {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      return await call();
+    } catch (error) {
+      const retryable = error instanceof AgentModelRequestError && error.retryable;
+      if (!retryable || attempt >= retry.attempts) throw error;
+      await (retry.sleep ?? wait)(retry.delaysMs[Math.min(attempt - 1, retry.delaysMs.length - 1)] ?? 0);
+    }
+  }
 }
 
 export interface LoopResult {
@@ -87,6 +112,7 @@ export async function runAgentLoop(input: {
   tools: LoopTool[];
   finishTool: string;
   budget: LoopBudget;
+  retry?: LoopRetry;
 }): Promise<LoopResult> {
   const specs = input.tools.map(item => item.spec);
   if (!specs.some(spec => spec.name === input.finishTool)) throw new AgentLoopError(`The finish tool ${input.finishTool} is not in the tool list.`);
@@ -100,7 +126,7 @@ export async function runAgentLoop(input: {
   let rejectedCalls = 0;
   while (rounds < input.budget.maxRounds) {
     rounds += 1;
-    const response = await input.client.createMessage({ system: input.system, messages, tools: specs });
+    const response: AnthropicResponse = await withRetry(() => input.client.createMessage({ system: input.system, messages, tools: specs }), input.retry ?? DEFAULT_RETRY);
     const calls = response.content.filter(block => block.type === 'tool_use') as Array<Extract<AnthropicContentBlock, { type: 'tool_use' }>>;
     if (!calls.length) return { final: null, rounds, toolCalls, rejectedCalls, stopReason: 'no_tool_call' };
     messages.push({ role: 'assistant', content: response.content });
