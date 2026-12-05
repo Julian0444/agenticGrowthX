@@ -13,10 +13,12 @@ import { raiseConflictTool, type StagedConflict } from '../lib/server/course/age
 import { judgeEvidence } from '../lib/server/course/evidence';
 import { approvePattern, authorizeExecution, editInstruction, enable, InstructionError, readInstruction, transition, withdraw } from '../lib/server/course/instructions';
 import { briefsForRun, CourseRunError, enqueueRun, listBriefs, listPatterns, listRuns, processRun } from '../lib/server/course/orchestrator';
+import { revisionBriefHandoff } from '../lib/server/course/handoff';
 import { resetMaterials, ResetError } from '../lib/server/course/reset';
+import { getRoleDefinition } from '../lib/server/agents/roles';
 import { CourseStubClient } from '../lib/server/course/stub-client';
 import { usageTotals } from '../lib/server/course/usage';
-import { addSource, listMaterials, raiseConflict, resolveConflict } from '../lib/server/materials/store';
+import { addComment, addSource, listMaterials, raiseConflict, resolveConflict } from '../lib/server/materials/store';
 import { ensurePlaybooks } from '../lib/server/pipeline/playbooks';
 import { createGuestSession, createProject, saveBrief } from '../lib/server/workspace/repository';
 
@@ -330,4 +332,37 @@ test('model calls with reported tokens are summed; failed calls are recorded as 
   assert.equal(totals.errors, 1);
   assert.equal(totals.inputTokens, 100);
   assert.equal(totals.unavailableCalls, 2, 'the failed call and the call without usage');
+});
+
+test('the agents that write invitations read the passed brief, and only live open points stay off-limits', async (t) => {
+  const { workspaceId, projectId, current } = setup(t);
+  const [maya, leo] = current;
+  for (const role of ['campaign', 'partnerships'] as const) assert.ok(getRoleDefinition(role).tools.some(item => item.name === 'readRevisionBrief'), `${role} can read the brief`);
+
+  const before = revisionBriefHandoff(workspaceId, projectId);
+  assert.equal(before.available, false);
+  assert.match(before.note, /No revision brief has passed review/);
+
+  const run = await processRun(workspaceId, enqueueRun(workspaceId, projectId, { kind: 'consolidate', configuration: 'team' }).id, { client: new CourseStubClient() });
+  const [written] = briefsForRun(workspaceId, run.id);
+  assert.equal(written.outputStatus, 'PASSED');
+  const handoff = revisionBriefHandoff(workspaceId, projectId);
+  assert.equal(handoff.available, true);
+  assert.equal(handoff.briefId, written.id);
+  assert.equal(handoff.apply.length, written.content.requestedRevisions.length);
+  assert.equal(handoff.newerFeedback, false);
+  assert.ok(handoff.costs.every(cost => cost.status === 'known' || cost.amount === null), 'unknown costs carry no amount');
+
+  const conflict = raiseConflict(workspaceId, { projectId, commentIds: [maya.id, leo.id], summary: 'Shorten or keep the intro', raisedBy: 'workflow_agent' });
+  assert.deepEqual(revisionBriefHandoff(workspaceId, projectId).doNotDecide, ['Open conflict: Shorten or keep the intro']);
+  resolveConflict(workspaceId, conflict.id, { resolution: 'Go with Leo: keep the long intro.', resolvedBy: 'guest:user_1' });
+  const settled = revisionBriefHandoff(workspaceId, projectId);
+  assert.deepEqual(settled.doNotDecide, [], 'settled after the brief was written, so no longer off-limits');
+  assert.deepEqual(settled.settled, ['Shorten or keep the intro → Go with Leo: keep the long intro.']);
+
+  const later = addSource(workspaceId, { projectId, kind: 'note', title: 'Late note', content: 'Add the parking info.', addedBy: 'u' }, '2999-01-01T00:00:00.000Z').source;
+  addComment(workspaceId, { projectId, sourceRecordId: later.id, body: 'Add the parking info.', author: 'Jo', authorKind: 'human', reviewRound: '2', draftLabel: 'invite v2', campaignLabel: null }, '2999-01-01T00:00:00.000Z');
+  const stale = revisionBriefHandoff(workspaceId, projectId);
+  assert.equal(stale.newerFeedback, true);
+  assert.match(stale.note, /new brief may be needed/);
 });

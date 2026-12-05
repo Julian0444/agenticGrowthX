@@ -36,6 +36,7 @@ import { buildLumaPayload, type LumaEventPayload } from '../campaigns/luma-paylo
 import { tagLinksInText, utmFor } from '../analytics/adapters/utm';
 import { citedPreferences, insertPreference, insertReport, listPreferences, reportMetrics, retirePreference } from '../analytics/reports';
 import { listMetrics } from '../analytics/metrics';
+import { revisionBriefHandoff } from '../course/handoff';
 import { attachApproval, listCampaigns, upsertAsset, upsertCampaign, type CampaignAssetContent } from '../campaigns/store';
 import type { SaveContactInput } from '../../contracts/outreach';
 import { FIT_DISCLAIMER, fitEventFromDetail, rankByFit, scoreFit, sponsorTierCosts, type FitEvent, type FitScore } from '../pipeline/scoring';
@@ -1101,6 +1102,10 @@ async function toolHandler(
     case 'readInboundReply': {
       const events = context.events.filter(event => /inbound|reply/i.test(event.kind));
       return { replies: events.map(event => ({ id: event.metadata.messageId ?? event.id, message: event.metadata.message ?? event.metadata.content ?? event.message, simulated: event.metadata.simulated === true, opportunityId: event.opportunityId, createdAt: event.createdAt })) };
+    }
+    case 'readRevisionBrief': {
+      if (!context.project) return { available: false, note: 'There is no project, so there is no revision brief. Draft from confirmed facts only.' };
+      return revisionBriefHandoff(context.workspaceId, context.project.project.id);
     }
     case 'readContacts': {
       const contacts = listContacts(context.workspaceId, context.project ? { projectId: context.project.project.id } : {});
