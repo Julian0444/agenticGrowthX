@@ -152,6 +152,7 @@ export function TasteWorkspace({ preparedDemo = false }: { preparedDemo?: boolea
   const [answer, setAnswer] = useState('');
   const [budgetOnly, setBudgetOnly] = useState(false);
   const [siteError, setSiteError] = useState('');
+  const [brandNote, setBrandNote] = useState('');
   const starting = useRef(false);
   const [preparing, setPreparing] = useState(false);
   const responseText = answer || team.error || team.answer;
@@ -217,8 +218,12 @@ export function TasteWorkspace({ preparedDemo = false }: { preparedDemo?: boolea
     try {
       const url = new URL(brief.website.includes('://') ? brief.website : `https://${brief.website}`);
       if (!['https:', 'http:'].includes(url.protocol) || !url.hostname.includes('.')) throw new Error();
-      setSiteError(''); setView('setup');
-      void team.extractBrand(brief.website).catch(error => setSiteError(error.message));
+      setSiteError(''); setBrandNote(''); setView('setup');
+      // Brand look-up (logo and colors) is optional: without a Taste key it is off, and nothing else depends on it.
+      void team.extractBrand(brief.website).catch(error => {
+        if (/not configured/i.test(error.message)) setBrandNote('Brand look-up (logo and colors) is off on this server. Everything else works; fill in your brief.');
+        else setSiteError(error.message);
+      });
     } catch { setSiteError('Enter your company website.'); }
   }
   async function openPlan(nextBrief = brief) {
@@ -257,7 +262,7 @@ export function TasteWorkspace({ preparedDemo = false }: { preparedDemo?: boolea
     {view !== 'plan' ? <main id="tg-main" className="tg-onboarding">
       <section className="tg-onboarding-left"><header><Brand onClick={() => setView('welcome')} />{hasBrief && <button className="tg-text-button" onClick={() => setView('plan')}>Open your plan</button>}</header>
         <div className="tg-onboarding-content">
-          {view === 'welcome' ? <><h1>Make your next<br/>event matter.</h1><p className="tg-welcome-copy">Your brand. A plan worth bringing people together for.</p><form onSubmit={continueOnboarding}><label htmlFor="company-site">Your company website</label><div className="tg-website-field"><Globe2 size={18} /><input id="company-site" autoComplete="url" value={brief.website} onChange={e => { setBrief({ ...brief, website: e.target.value }); setSiteError(''); }} placeholder="yourcompany.com" required /></div>{siteError && <p className="tg-form-error" role="alert">{siteError}</p>}<button className="tg-primary tg-full" type="submit">Continue</button></form><a className="tg-demo-link" href="/demo">Explore the Taste Labs demo</a></> : <><button className="tg-back" onClick={() => setView('welcome')}><ArrowLeft size={15} />Back</button><span className="tg-step-label">Step 2 of 2 · Your brief</span><h1>Make it yours.</h1><p className="tg-welcome-copy">A few details to shape your event plan.</p>{siteError && <p className="tg-form-error" role="alert">{siteError}</p>}<BriefForm brief={brief} onChange={setBrief} onSubmit={() => void openPlan()} brand={team.brand} busy={preparing}/></>}
+          {view === 'welcome' ? <><h1>Make your next<br/>event matter.</h1><p className="tg-welcome-copy">Your brand. A plan worth bringing people together for.</p><form onSubmit={continueOnboarding}><label htmlFor="company-site">Your company website</label><div className="tg-website-field"><Globe2 size={18} /><input id="company-site" autoComplete="url" value={brief.website} onChange={e => { setBrief({ ...brief, website: e.target.value }); setSiteError(''); }} placeholder="yourcompany.com" required /></div>{siteError && <p className="tg-form-error" role="alert">{siteError}</p>}<button className="tg-primary tg-full" type="submit">Continue</button></form><a className="tg-demo-link" href="/demo">Explore the Taste Labs demo</a></> : <><button className="tg-back" onClick={() => setView('welcome')}><ArrowLeft size={15} />Back</button><span className="tg-step-label">Step 2 of 2 · Your brief</span><h1>Make it yours.</h1><p className="tg-welcome-copy">A few details to shape your event plan.</p>{siteError && <p className="tg-form-error" role="alert">{siteError}</p>}{brandNote && <p className="tg-note" role="status">{brandNote}</p>}<BriefForm brief={brief} onChange={setBrief} onSubmit={() => void openPlan()} brand={team.brand} busy={preparing}/></>}
         </div>
       </section>
       <section className="tg-onboarding-preview" aria-label="Example event plan for Taste Labs"><TasteMap events={previewEvents} preview onSelect={() => continueOnboarding()} /><div className="tg-preview-top"><span className="tg-preview-company"><CompanyLogo /><span className="tg-preview-dot">/</span>San Francisco</span><span className="tg-demo-badge">Example plan</span></div><div className="tg-preview-card"><div className="tg-preview-card-image"><EventCover event={opportunities[0]} /><span>Proposed for Taste Labs</span></div><div className="tg-preview-card-content"><Kind event={opportunities[0]} /><h3>From brand to build</h3><p>A hands-on evening for people building AI.</p><div><span>Oct 22 · San Francisco</span><span>24 guests</span></div></div></div><div className="tg-preview-legend"><span className="tg-host-dot" />Events to host<span className="tg-sponsor-dot" />Sponsorships</div></section>
