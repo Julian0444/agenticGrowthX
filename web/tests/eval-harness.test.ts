@@ -15,6 +15,19 @@ const toolCall = (name: string, input: Record<string, unknown>): AnthropicRespon
   id: 'r', type: 'message', role: 'assistant', model: 'scripted', content: [{ type: 'tool_use', id: `t${Math.random()}`, name, input }], stop_reason: 'tool_use',
 });
 
+test('the stress cases are frozen too, use known comment keys and run through the harness', async () => {
+  const stress = join(process.cwd(), 'eval', 'stress');
+  verifyManifest(stress, join(process.cwd(), 'eval', 'stress-manifest.json'));
+  const cases = loadCases(stress);
+  assert.equal(cases.length, 4);
+  for (const evalCase of cases) {
+    const keys = new Set(evalCase.current.map(row => row.key));
+    for (const pair of [...evalCase.expect.conflicts, ...evalCase.decisions.map(item => item.commentKeys)]) for (const key of pair) assert.ok(keys.has(key), `${evalCase.id}: unknown key ${key}`);
+    const result = await runOne(evalCase, 'team', 1, { client: new CourseStubClient() });
+    assert.equal(result.status, 'done', `${evalCase.id}: ${result.failure}`);
+  }
+});
+
 test('the 8 frozen cases match their checksums, and a changed case is refused', () => {
   verifyManifest(CASES, MANIFEST);
   assert.equal(loadCases(CASES).length, 8);

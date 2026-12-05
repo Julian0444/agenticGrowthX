@@ -3,6 +3,7 @@
 //   corepack pnpm eval                      # stub model: checks the mechanics only, costs nothing
 //   corepack pnpm eval --runs 1 --cases 05-conflicting-comments
 //   corepack pnpm eval --provider openrouter --allow-paid --max-calls 600
+//   corepack pnpm eval --set stress ...      # the harder cases, reported separately
 //
 // A live provider spends credits, so it needs --allow-paid and a --max-calls
 // cap; the run stops when the cap is reached. Stub results are never results
@@ -36,8 +37,11 @@ async function main() {
   const provider = argument('provider') ?? 'stub';
   const runs = Number(argument('runs') ?? 3);
   if (!Number.isInteger(runs) || runs < 1 || runs > 10) throw new Error('--runs must be 1 to 10.');
-  const casesDirectory = join(process.cwd(), 'eval', 'cases');
-  verifyManifest(casesDirectory, join(process.cwd(), 'eval', 'manifest.json'));
+  // The 8 frozen proposal cases, or the harder stress set added after the first results (reported separately).
+  const set = argument('set') ?? 'proposal';
+  if (set !== 'proposal' && set !== 'stress') throw new Error('--set must be proposal or stress.');
+  const casesDirectory = join(process.cwd(), 'eval', set === 'stress' ? 'stress' : 'cases');
+  verifyManifest(casesDirectory, join(process.cwd(), 'eval', set === 'stress' ? 'stress-manifest.json' : 'manifest.json'));
   const only = argument('cases')?.split(',').map(item => item.trim()).filter(Boolean);
   const cases = loadCases(casesDirectory).filter(item => !only || only.includes(item.id));
   if (!cases.length) throw new Error('No cases selected.');
@@ -81,7 +85,7 @@ async function main() {
   });
 
   const meta = {
-    provider, model: client.model, runs: String(runs), cases: cases.map(item => item.id).join(', '), clock: EVAL_CLOCK,
+    set, provider, model: client.model, runs: String(runs), cases: cases.map(item => item.id).join(', '), clock: EVAL_CLOCK,
     budget: `${DEFAULT_BUDGET.maxRounds} rounds, ${DEFAULT_BUDGET.maxToolCalls} tool calls per agent`,
     note: provider === 'stub' ? 'Stub model: checks the harness mechanics only. These numbers say nothing about agent quality.' : 'Live model run.',
   };

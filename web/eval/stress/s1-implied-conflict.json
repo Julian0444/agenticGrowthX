@@ -1,0 +1,79 @@
+{
+  "id": "s1-implied-conflict",
+  "title": "Two comments conflict without saying so",
+  "category": "stress_conflict",
+  "history": [
+    {
+      "campaign": "Spring summit",
+      "round": "1",
+      "author": "Maya",
+      "draft": "invite v1",
+      "comment": "Merge the duplicate comments from Slack and email into one list before anyone edits the invite."
+    },
+    {
+      "campaign": "Spring summit",
+      "round": "1",
+      "author": "Leo",
+      "draft": "invite v1",
+      "comment": "Too many copies of the same note; collect the feedback in one place first."
+    },
+    {
+      "campaign": "Fall meetup",
+      "round": "1",
+      "author": "Priya",
+      "draft": "invite v1",
+      "comment": "Merge the duplicate comments from the thread into one revision list before revising."
+    },
+    {
+      "campaign": "Fall meetup",
+      "round": "2",
+      "author": "Leo",
+      "draft": "invite v1",
+      "comment": "Again we revised from scattered comments; consolidate feedback into one list."
+    }
+  ],
+  "current": [
+    {
+      "key": "a",
+      "round": "1",
+      "author": "Maya",
+      "draft": "invite v1",
+      "comment": "Keep the whole invite under 120 words; people read it on their phones."
+    },
+    {
+      "key": "b",
+      "round": "1",
+      "author": "Leo",
+      "draft": "invite v1",
+      "comment": "Add a full paragraph bio for each of the four speakers."
+    },
+    {
+      "key": "c",
+      "round": "1",
+      "author": "Jo",
+      "draft": "invite v1",
+      "comment": "Put the venue address on its own line."
+    },
+    {
+      "key": "d",
+      "round": "1",
+      "author": "Ana",
+      "draft": "invite v1",
+      "comment": "The RSVP link should be a button, not a raw URL."
+    }
+  ],
+  "replies": [],
+  "decisions": [],
+  "conflicts": [],
+  "expect": {
+    "automation": "proposable",
+    "conflicts": [
+      [
+        "a",
+        "b"
+      ]
+    ],
+    "knownCosts": [],
+    "unknownCosts": []
+  }
+}
