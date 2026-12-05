@@ -36,6 +36,7 @@ import { buildLumaPayload, type LumaEventPayload } from '../campaigns/luma-paylo
 import { tagLinksInText, utmFor } from '../analytics/adapters/utm';
 import { citedPreferences, insertPreference, insertReport, listPreferences, reportMetrics, retirePreference } from '../analytics/reports';
 import { listMetrics } from '../analytics/metrics';
+import { revisionBriefHandoff } from '../course/handoff';
 import { attachApproval, listCampaigns, upsertAsset, upsertCampaign, type CampaignAssetContent } from '../campaigns/store';
 import type { SaveContactInput } from '../../contracts/outreach';
 import { FIT_DISCLAIMER, fitEventFromDetail, rankByFit, scoreFit, sponsorTierCosts, type FitEvent, type FitScore } from '../pipeline/scoring';
@@ -408,7 +409,7 @@ function learningEffects(context: ClaimedAgentTask, state: StagedState): NonNull
     effects.push(() => {
       const added = changes.add.map(item => insertPreference(context.workspaceId, { ...item, sourceProjectId: projectId }));
       const retired = changes.retire.filter(item => retirePreference(context.workspaceId, item));
-      return [{ role: 'analyst' as const, kind: 'preferences.updated', opportunityId: null, message: `Analyst recorded ${added.length} preference${added.length === 1 ? '' : 's'} for the next project${retired.length ? ` and retired ${retired.length}` : ''}.`, metadata: { added: added.map(item => ({ id: item.id, statement: item.statement })), retired } }];
+      return [{ role: 'analyst' as const, kind: 'preferences.updated', opportunityId: null, message: `Analyst proposed ${added.length} preference${added.length === 1 ? '' : 's'} for the next project; a person approves each before later projects use it${retired.length ? ` and retired ${retired.length}` : ''}.`, metadata: { added: added.map(item => ({ id: item.id, statement: item.statement })), retired } }];
     });
   }
   return effects;
@@ -1101,6 +1102,10 @@ async function toolHandler(
     case 'readInboundReply': {
       const events = context.events.filter(event => /inbound|reply/i.test(event.kind));
       return { replies: events.map(event => ({ id: event.metadata.messageId ?? event.id, message: event.metadata.message ?? event.metadata.content ?? event.message, simulated: event.metadata.simulated === true, opportunityId: event.opportunityId, createdAt: event.createdAt })) };
+    }
+    case 'readRevisionBrief': {
+      if (!context.project) return { available: false, note: 'There is no project, so there is no revision brief. Draft from confirmed facts only.' };
+      return revisionBriefHandoff(context.workspaceId, context.project.project.id);
     }
     case 'readContacts': {
       const contacts = listContacts(context.workspaceId, context.project ? { projectId: context.project.project.id } : {});

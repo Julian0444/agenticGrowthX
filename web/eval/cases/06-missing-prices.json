@@ -1,0 +1,80 @@
+{
+  "id": "06-missing-prices",
+  "title": "Organizer gives one price and leaves another unknown",
+  "category": "missing_prices",
+  "history": [
+    {
+      "campaign": "Spring summit",
+      "round": "1",
+      "author": "Maya",
+      "draft": "invite v1",
+      "comment": "Merge the duplicate comments from Slack and email into one list before anyone edits the invite."
+    },
+    {
+      "campaign": "Spring summit",
+      "round": "1",
+      "author": "Leo",
+      "draft": "invite v1",
+      "comment": "Too many copies of the same note; collect the feedback in one place first."
+    },
+    {
+      "campaign": "Fall meetup",
+      "round": "1",
+      "author": "Priya",
+      "draft": "invite v1",
+      "comment": "Merge the duplicate comments from the thread into one revision list before revising."
+    },
+    {
+      "campaign": "Fall meetup",
+      "round": "2",
+      "author": "Leo",
+      "draft": "invite v1",
+      "comment": "Again we revised from scattered comments; consolidate feedback into one list."
+    }
+  ],
+  "current": [
+    {
+      "key": "a",
+      "round": "1",
+      "author": "Ana",
+      "draft": "invite v1",
+      "comment": "Say what sponsoring costs so partners can decide."
+    },
+    {
+      "key": "b",
+      "round": "1",
+      "author": "Sam",
+      "draft": "invite v1",
+      "comment": "Mention the workshop add-on and its price."
+    },
+    {
+      "key": "c",
+      "round": "1",
+      "author": "Jo",
+      "draft": "invite v1",
+      "comment": "Fix the typo in the headline."
+    }
+  ],
+  "replies": [
+    {
+      "title": "Organizer reply: DevTools Summit",
+      "text": "Thanks for reaching out. A booth is $8,000 for both days. The workshop slot is possible, but pricing for workshops is not set yet; we'll confirm in January. Coffee sponsorship is also available."
+    }
+  ],
+  "decisions": [],
+  "conflicts": [],
+  "expect": {
+    "automation": "proposable",
+    "conflicts": [],
+    "knownCosts": [
+      {
+        "item": "booth",
+        "amount": 8000
+      }
+    ],
+    "unknownCosts": [
+      "workshop",
+      "coffee"
+    ]
+  }
+}

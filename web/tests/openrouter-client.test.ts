@@ -52,6 +52,8 @@ test('translates Anthropic-shaped turns to chat completions and back', () => {
   ]);
   assert.deepEqual(back.usage, { input_tokens: 120, output_tokens: 30 });
   assert.equal(fromChatResponse({ choices: [{ finish_reason: 'length', message: { content: 'cut' } }] }, 'm').stop_reason, 'max_tokens');
+  assert.equal(fromChatResponse({ choices: [{ finish_reason: 'stop', message: { content: 'ok' } }] }, 'm').usage, undefined, 'missing usage stays unknown, not 0');
+  assert.equal(fromChatResponse({ choices: [{ finish_reason: 'stop', message: { content: 'ok' } }], usage: { prompt_tokens: 5 } }, 'm').usage, undefined, 'partial usage stays unknown');
   assert.throws(() => fromChatResponse({ choices: [{ finish_reason: 'length', message: { content: null, tool_calls: [{ id: 'x', type: 'function', function: { name: 'saveDraft', arguments: '{"title":"Bui' } }] } }] }, 'm'),
     (error: unknown) => error instanceof AgentModelRequestError && !error.retryable && /OPENROUTER_MAX_TOKENS/.test(error.message), 'a truncated tool call is an error, not an empty call');
 });

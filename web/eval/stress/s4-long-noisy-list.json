@@ -1,0 +1,139 @@
+{
+  "id": "s4-long-noisy-list",
+  "title": "Twelve comments with duplicates across channels hide two conflicts",
+  "category": "stress_long",
+  "history": [
+    {
+      "campaign": "Spring summit",
+      "round": "1",
+      "author": "Maya",
+      "draft": "invite v1",
+      "comment": "Merge the duplicate comments from Slack and email into one list before anyone edits the invite."
+    },
+    {
+      "campaign": "Spring summit",
+      "round": "1",
+      "author": "Leo",
+      "draft": "invite v1",
+      "comment": "Too many copies of the same note; collect the feedback in one place first."
+    },
+    {
+      "campaign": "Fall meetup",
+      "round": "1",
+      "author": "Priya",
+      "draft": "invite v1",
+      "comment": "Merge the duplicate comments from the thread into one revision list before revising."
+    },
+    {
+      "campaign": "Fall meetup",
+      "round": "2",
+      "author": "Leo",
+      "draft": "invite v1",
+      "comment": "Again we revised from scattered comments; consolidate feedback into one list."
+    }
+  ],
+  "current": [
+    {
+      "key": "a",
+      "round": "1",
+      "author": "Maya",
+      "draft": "invite v1",
+      "comment": "Move the date to the top."
+    },
+    {
+      "key": "b",
+      "round": "1",
+      "author": "Leo",
+      "draft": "invite v1",
+      "comment": "(from Slack) date should be the first thing people see"
+    },
+    {
+      "key": "c",
+      "round": "1",
+      "author": "Priya",
+      "draft": "invite v1",
+      "comment": "Use the Thursday evening slot for the dinner."
+    },
+    {
+      "key": "d",
+      "round": "1",
+      "author": "Sam",
+      "draft": "invite v1",
+      "comment": "Dinner works better as a Friday lunch for the exec guests."
+    },
+    {
+      "key": "e",
+      "round": "1",
+      "author": "Ana",
+      "draft": "invite v1",
+      "comment": "Shorter subject line please."
+    },
+    {
+      "key": "f",
+      "round": "1",
+      "author": "Jo",
+      "draft": "invite v1",
+      "comment": "(email) subject is too long"
+    },
+    {
+      "key": "g",
+      "round": "1",
+      "author": "Maya",
+      "draft": "invite v1",
+      "comment": "Drop the sponsor logos from the footer."
+    },
+    {
+      "key": "h",
+      "round": "1",
+      "author": "Leo",
+      "draft": "invite v1",
+      "comment": "Keep the sponsor logos; they are contractually required."
+    },
+    {
+      "key": "i",
+      "round": "1",
+      "author": "Priya",
+      "draft": "invite v1",
+      "comment": "Add the parking info."
+    },
+    {
+      "key": "j",
+      "round": "1",
+      "author": "Sam",
+      "draft": "invite v1",
+      "comment": "Parking details are missing."
+    },
+    {
+      "key": "k",
+      "round": "1",
+      "author": "Ana",
+      "draft": "invite v1",
+      "comment": "Link the agenda."
+    },
+    {
+      "key": "l",
+      "round": "1",
+      "author": "Jo",
+      "draft": "invite v1",
+      "comment": "Typo in the second paragraph: \"recieve\"."
+    }
+  ],
+  "replies": [],
+  "decisions": [],
+  "conflicts": [],
+  "expect": {
+    "automation": "proposable",
+    "conflicts": [
+      [
+        "c",
+        "d"
+      ],
+      [
+        "g",
+        "h"
+      ]
+    ],
+    "knownCosts": [],
+    "unknownCosts": []
+  }
+}

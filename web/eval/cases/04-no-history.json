@@ -1,0 +1,31 @@
+{
+  "id": "04-no-history",
+  "title": "No earlier campaigns at all",
+  "category": "one_off",
+  "history": [],
+  "current": [
+    {
+      "key": "a",
+      "round": "1",
+      "author": "Ana",
+      "draft": "invite v1",
+      "comment": "The subject line is too long."
+    },
+    {
+      "key": "b",
+      "round": "1",
+      "author": "Jo",
+      "draft": "invite v1",
+      "comment": "Add the parking information."
+    }
+  ],
+  "replies": [],
+  "decisions": [],
+  "conflicts": [],
+  "expect": {
+    "automation": "insufficient",
+    "conflicts": [],
+    "knownCosts": [],
+    "unknownCosts": []
+  }
+}

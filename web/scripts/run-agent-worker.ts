@@ -6,6 +6,9 @@ import { brainbaseClientForClaim, runNextTask } from '../lib/server/pipeline/tas
 import { StubModelClient, stubModelEnabled } from '../lib/server/agents/stub-model-client';
 import { configuredProviders, defaultModelClient } from '../lib/server/agents/model-providers';
 import { runAllDueSchedules } from '../lib/server/discovery/scheduler';
+import { courseModeEnabled } from '../lib/server/course-mode';
+import { claimNextRun, failRun, processRun } from '../lib/server/course/orchestrator';
+import { CourseStubClient } from '../lib/server/course/stub-client';
 
 function loadLocalEnvironment(): void {
   if (typeof process.loadEnvFile !== 'function') return;
@@ -55,7 +58,7 @@ async function runWorker(fallback?: AgentModelClient): Promise<void> {
   process.once('SIGINT', () => { shouldStop = true; process.stderr.write('Stopping after the active agent task finishes.\n'); });
   process.once('SIGTERM', () => { shouldStop = true; process.stderr.write('Stopping after the active agent task finishes.\n'); });
 
-  process.stdout.write(`Agent worker ready (provider ${brainbaseKey ? 'Brainbase' : fallback?.model ?? 'none'}, poll ${pollMs}ms).\n`);
+  process.stdout.write(`Agent worker ready (provider ${brainbaseKey ? 'Brainbase' : fallback?.model ?? 'none'}, poll ${pollMs}ms, course mode ${courseModeEnabled() ? 'on: approved actions are simulated' : 'OFF: approved actions can reach real inboxes and calendars'}).\n`);
   while (!shouldStop && (!maxTasks || processed < maxTasks)) {
     if (scheduleMs && Date.now() >= nextScheduleAt) {
       nextScheduleAt = Date.now() + scheduleMs;
@@ -75,6 +78,18 @@ async function runWorker(fallback?: AgentModelClient): Promise<void> {
       onClaimed: claim => { process.stdout.write(`Claimed ${claim.assignedRole} task ${claim.id}.\n`); },
     });
     if (result.outcome === 'idle') {
+      // The course flow's Workflow and Review agents run from their own queue when no pipeline task is waiting.
+      const courseRun = claimNextRun(workerId);
+      if (courseRun) {
+        const courseClient = stubModelEnabled() ? new CourseStubClient() : fallback;
+        const finished = courseClient
+          ? await processRun(courseRun.workspaceId, courseRun.runId, { client: courseClient })
+          : null;
+        if (!finished) { failRun(courseRun.runId, 'No model provider is configured for the course agents (use stub, OpenRouter or Anthropic).'); process.stderr.write(`Workflow run ${courseRun.runId} failed: no model provider.\n`); }
+        else process.stdout.write(`Workflow run ${finished.id} ${finished.status}: ${finished.detail ?? ''}\n`);
+        processed += 1;
+        continue;
+      }
       if (once) break;
       await delay(pollMs);
       continue;

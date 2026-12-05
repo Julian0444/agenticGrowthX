@@ -2,19 +2,27 @@ import type { ApprovalRequest, ExecuteOutcome } from '../../contracts/approval';
 import { database as db, transaction as withTransaction } from '@growthx/storage';
 import { applyRevision, ApprovalStateError, decideApproval, listApprovals, readApproval, readExecution } from '../approvals/store';
 import { executeApproval, type ExecutorProviders } from './executor';
+import { courseModeEnabled, type Env } from '../course-mode';
 import { emailProviderForWorkspace } from './providers/email';
-import { lumaProviderFromEnv } from './providers/luma';
-import { socialProviderFromEnv } from './providers/social';
+import { FakeEmailProvider } from './providers/fake';
+import { FakeLumaProvider, lumaProviderFromEnv } from './providers/luma';
+import { CopyReadySocialProvider, socialProviderFromEnv } from './providers/social';
 
 // Request handling shared by the Next.js routes and the Cloudflare worker. A
 // decision is made by a signed-in person; an approved request that is due runs
 // right away through the executor, which re-checks everything itself.
 
-/** The workspace's connected mailbox, else the deployment provider. A misconfiguration means no provider, never a guess. */
-export function providersFor(workspaceId: string): ExecutorProviders {
+/**
+ * The workspace's connected mailbox, else the deployment provider. A misconfiguration means no provider, never a guess.
+ * In course mode (the default) every provider is a simulated one, so no keys or connected mailbox can reach the outside world.
+ */
+export function providersFor(workspaceId: string, env: Env = process.env): ExecutorProviders {
+  if (courseModeEnabled(env)) {
+    return { email: new FakeEmailProvider(env.EMAIL_FROM?.trim() || undefined), luma: new FakeLumaProvider(), social: new CopyReadySocialProvider() };
+  }
   let email: ExecutorProviders['email'] = null;
-  try { email = emailProviderForWorkspace(workspaceId); } catch { email = null; }
-  return { email, luma: lumaProviderFromEnv(), social: socialProviderFromEnv() };
+  try { email = emailProviderForWorkspace(workspaceId, env); } catch { email = null; }
+  return { email, luma: lumaProviderFromEnv(env), social: socialProviderFromEnv(env) };
 }
 
 export function listApprovalsForRequest(workspaceId: string, status?: string | null) {
