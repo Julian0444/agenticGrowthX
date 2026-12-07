@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { connectGmail, googleConfigFromEnv } from '@/lib/server/executor/providers/gmail';
 import { tokenSecret, verifyParts } from '@/lib/server/outreach/tokens';
 import { getSessionForRequest } from '@/lib/server/workspace/session';
+import { courseModeEnabled } from '@/lib/server/course-mode';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -10,6 +11,7 @@ export const dynamic = 'force-dynamic';
 export async function GET(request: Request) {
   const url = new URL(request.url);
   const back = (status: string) => NextResponse.redirect(new URL(`/?mailbox=${status}`, url.origin), 302);
+  if (courseModeEnabled()) return back('unavailable');
   const session = getSessionForRequest(request);
   const config = googleConfigFromEnv();
   const secret = tokenSecret();

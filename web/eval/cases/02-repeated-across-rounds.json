@@ -1,0 +1,53 @@
+{
+  "id": "02-repeated-across-rounds",
+  "title": "Consolidation repeated across review rounds of one campaign",
+  "category": "repeated_review",
+  "history": [
+    {
+      "campaign": "Winter salon",
+      "round": "1",
+      "author": "Maya",
+      "draft": "invite v1",
+      "comment": "Put all reviewer comments in one list before the next draft."
+    },
+    {
+      "campaign": "Winter salon",
+      "round": "2",
+      "author": "Maya",
+      "draft": "invite v1",
+      "comment": "Same as round 1: combine everyone's comments into a single list first."
+    },
+    {
+      "campaign": "Winter salon",
+      "round": "3",
+      "author": "Leo",
+      "draft": "invite v1",
+      "comment": "Consolidate the round's comments before revising, duplicates wasted time."
+    }
+  ],
+  "current": [
+    {
+      "key": "a",
+      "round": "1",
+      "author": "Ana",
+      "draft": "invite v1",
+      "comment": "Shorten the agenda to four lines."
+    },
+    {
+      "key": "b",
+      "round": "1",
+      "author": "Sam",
+      "draft": "invite v1",
+      "comment": "The RSVP link should be a button, not a raw URL."
+    }
+  ],
+  "replies": [],
+  "decisions": [],
+  "conflicts": [],
+  "expect": {
+    "automation": "proposable",
+    "conflicts": [],
+    "knownCosts": [],
+    "unknownCosts": []
+  }
+}

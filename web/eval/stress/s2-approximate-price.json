@@ -1,0 +1,80 @@
+{
+  "id": "s2-approximate-price",
+  "title": "Organizer reply mixes a firm price, many other numbers and vague prices",
+  "category": "stress_prices",
+  "history": [
+    {
+      "campaign": "Spring summit",
+      "round": "1",
+      "author": "Maya",
+      "draft": "invite v1",
+      "comment": "Merge the duplicate comments from Slack and email into one list before anyone edits the invite."
+    },
+    {
+      "campaign": "Spring summit",
+      "round": "1",
+      "author": "Leo",
+      "draft": "invite v1",
+      "comment": "Too many copies of the same note; collect the feedback in one place first."
+    },
+    {
+      "campaign": "Fall meetup",
+      "round": "1",
+      "author": "Priya",
+      "draft": "invite v1",
+      "comment": "Merge the duplicate comments from the thread into one revision list before revising."
+    },
+    {
+      "campaign": "Fall meetup",
+      "round": "2",
+      "author": "Leo",
+      "draft": "invite v1",
+      "comment": "Again we revised from scattered comments; consolidate feedback into one list."
+    }
+  ],
+  "current": [
+    {
+      "key": "a",
+      "round": "1",
+      "author": "Ana",
+      "draft": "invite v1",
+      "comment": "List what each sponsorship option costs."
+    },
+    {
+      "key": "b",
+      "round": "1",
+      "author": "Sam",
+      "draft": "invite v1",
+      "comment": "Mention the lanyard sponsorship and the happy hour."
+    },
+    {
+      "key": "c",
+      "round": "1",
+      "author": "Jo",
+      "draft": "invite v1",
+      "comment": "Say how many people attend."
+    }
+  ],
+  "replies": [
+    {
+      "title": "Organizer reply: Platform Week",
+      "text": "Great to hear from you! We expect about 300 attendees over 2 days in Hall 4. A booth is $8,000. Lanyard sponsorship should be around the same as last year, and the happy hour is negotiable depending on headcount. Reply by March 14."
+    }
+  ],
+  "decisions": [],
+  "conflicts": [],
+  "expect": {
+    "automation": "proposable",
+    "conflicts": [],
+    "knownCosts": [
+      {
+        "item": "booth",
+        "amount": 8000
+      }
+    ],
+    "unknownCosts": [
+      "lanyard",
+      "happy hour"
+    ]
+  }
+}

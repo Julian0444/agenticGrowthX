@@ -76,6 +76,7 @@ try {
   const dialog = page.getByRole('dialog', { name: 'Approvals' });
   const card = dialog.getByRole('article', { name: `Email to ${seeded.to}` });
   await card.waitFor();
+  assert.match(await dialog.getByRole('note').innerText(), /Course mode: approved actions are simulated/, 'the inbox says nothing is really sent');
   const shown = await card.innerText();
   assert.match(shown, new RegExp(seeded.to.replace(/[.]/g, '\\.')));
   assert.match(shown, /outreach@demo\.growthx\.invalid/, 'the sending account is shown');
@@ -128,7 +129,7 @@ try {
   await mobile.close();
 
   assert.deepEqual(runtimeErrors, []);
-  process.stdout.write('Approvals browser check passed: exact content shown, edit replaced the request, and the edited email is what ran.\n');
+  process.stdout.write('Approvals browser check passed: exact content shown, edit replaced the request, the edited email is what ran, and course mode is shown.\n');
 } finally {
   await browser.close();
 }

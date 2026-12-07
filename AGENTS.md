@@ -34,6 +34,8 @@ Run from `web/`:
 
 Development/build scripts generate MapLibre assets in `web/public/maplibre/`.
 
+**Course mode:** `GROWTHX_COURSE_MODE` is on unless set to exactly `false`. While on, approved email, Luma and social actions are simulated and Gmail cannot be connected. The CS 486/686 version, CI and the class demo keep it on.
+
 ## Coding Style & Naming Conventions
 
 Match TypeScript conventions: two-space indentation, single quotes, and semicolons. Use PascalCase components/types, camelCase functions/variables, and kebab-case filenames such as `event-dossier.tsx`. Use `@/` imports for web-root modules. Keep database access in `web/lib/server/` and API types in `web/lib/contracts/`. No dedicated formatter is configured.

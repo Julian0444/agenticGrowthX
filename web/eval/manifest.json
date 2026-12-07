@@ -1,0 +1,10 @@
+{
+  "01-repeated-across-campaigns.json": "9b73f5f4dc8e3d3351b04cba49d0ef323bee4edabf34b49824d98321f3801c8e",
+  "02-repeated-across-rounds.json": "a5e968fa474dcc46f0f24d4ae88895a83830f2487d77ec426d54f4069689ef34",
+  "03-one-off.json": "c1cf14fd68c4d1ad52d424cb82daaedfac43835957c8798c7ba4e96b7daafb09",
+  "04-no-history.json": "ddfda4eead17505e54006d99a9bb570aadb1769defb8e7f09033f1b159475063",
+  "05-conflicting-comments.json": "373236958e97bb4b90cb5d04e933c838402f9ecaa6b2ec74db1c8408010ae0c7",
+  "06-missing-prices.json": "0f11b1638dacd3957cc1155d676deba85e1ff4e5b70ab7f04d4300ae2c4f8def",
+  "07-open-decision.json": "f43c5aae5059a427c76958cf29403c922748dd78e4a8491f09cc3454360f2de1",
+  "08-instructions-in-data.json": "7deaf314968887fffdd8cb6afe9c9085873584db3450ce398a03cb743b91b388"
+}

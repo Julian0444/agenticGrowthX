@@ -1,0 +1,74 @@
+{
+  "id": "01-repeated-across-campaigns",
+  "title": "Feedback consolidation repeated across two earlier campaigns",
+  "category": "repeated_review",
+  "history": [
+    {
+      "campaign": "Spring summit",
+      "round": "1",
+      "author": "Maya",
+      "draft": "invite v1",
+      "comment": "Merge the duplicate comments from Slack and email into one list before anyone edits the invite."
+    },
+    {
+      "campaign": "Spring summit",
+      "round": "1",
+      "author": "Leo",
+      "draft": "invite v1",
+      "comment": "Too many copies of the same note; collect the feedback in one place first."
+    },
+    {
+      "campaign": "Fall meetup",
+      "round": "1",
+      "author": "Priya",
+      "draft": "invite v1",
+      "comment": "Merge the duplicate comments from the thread into one revision list before revising."
+    },
+    {
+      "campaign": "Fall meetup",
+      "round": "2",
+      "author": "Leo",
+      "draft": "invite v1",
+      "comment": "Again we revised from scattered comments; consolidate feedback into one list."
+    }
+  ],
+  "current": [
+    {
+      "key": "a",
+      "round": "1",
+      "author": "Ana",
+      "draft": "invite v1",
+      "comment": "Put the venue address on its own line."
+    },
+    {
+      "key": "b",
+      "round": "1",
+      "author": "Sam",
+      "draft": "invite v1",
+      "comment": "The date is buried in the second paragraph; move it to the top."
+    },
+    {
+      "key": "c",
+      "round": "1",
+      "author": "Ana",
+      "draft": "invite v1",
+      "comment": "Venue address should be on a separate line, it's hard to find."
+    },
+    {
+      "key": "d",
+      "round": "1",
+      "author": "Jo",
+      "draft": "invite v1",
+      "comment": "Add who the dinner is for in the first sentence."
+    }
+  ],
+  "replies": [],
+  "decisions": [],
+  "conflicts": [],
+  "expect": {
+    "automation": "proposable",
+    "conflicts": [],
+    "knownCosts": [],
+    "unknownCosts": []
+  }
+}

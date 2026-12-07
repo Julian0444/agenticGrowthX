@@ -1,5 +1,5 @@
 'use client';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { workspaceHeaders } from '@/lib/client/workspace-request';
 import type { ProjectReport, ReportMetrics, WorkspacePreference } from '@/lib/contracts/report';
 
@@ -18,14 +18,23 @@ const money = (value: number, currency: string) => new Intl.NumberFormat('en-US'
 export function ProjectReportView({ projectId }: { projectId: string }) {
   const [data, setData] = useState<ReportResponse | null>(null);
   const [error, setError] = useState('');
+  const load = useCallback(() => fetch(`/api/projects/${encodeURIComponent(projectId)}/report`, { cache: 'no-store', headers: workspaceHeaders() })
+    .then(async response => { const body = await response.json(); if (!response.ok) throw new Error(body.error || 'The report could not be loaded.'); return body as ReportResponse; }), [projectId]);
   useEffect(() => {
     let cancelled = false;
-    fetch(`/api/projects/${encodeURIComponent(projectId)}/report`, { cache: 'no-store', headers: workspaceHeaders() })
-      .then(async response => { const body = await response.json(); if (!response.ok) throw new Error(body.error || 'The report could not be loaded.'); return body as ReportResponse; })
+    load()
       .then(body => { if (!cancelled) setData(body); })
       .catch(caught => { if (!cancelled) setError(caught instanceof Error ? caught.message : 'The report could not be loaded.'); });
     return () => { cancelled = true; };
-  }, [projectId]);
+  }, [load]);
+  const review = async (id: string, action: 'approve' | 'reject') => {
+    try {
+      const response = await fetch(`/api/preferences/${encodeURIComponent(id)}/${action}`, { method: 'POST', cache: 'no-store', headers: { ...workspaceHeaders(), 'content-type': 'application/json' }, body: '{}' });
+      const body = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(body.error || 'The preference could not be updated.');
+      setData(await load());
+    } catch (caught) { setError(caught instanceof Error ? caught.message : 'The preference could not be updated.'); }
+  };
 
   if (error) return <p className="tg-report-error" role="alert">{error}</p>;
   if (!data) return <p className="tg-report-loading">Loading the report…</p>;
@@ -47,7 +56,13 @@ export function ProjectReportView({ projectId }: { projectId: string }) {
     </section>}
     <section className="tg-report-learned">
       <h3>Your next project starts from</h3>
-      {data.preferences.length ? <ul>{data.preferences.map(item => <li key={item.id}><strong>{item.statement}</strong><span>{item.evidence}</span></li>)}</ul> : <p>No learned preferences yet.</p>}
+      {data.preferences.length ? <ul>{data.preferences.map(item => <li key={item.id} data-review={item.review}>
+        <strong>{item.statement}</strong><span>{item.evidence}</span>
+        {item.review === 'proposed' && <span className="tg-report-review">Proposed by the Analyst; later projects use it only after you approve it.
+          <button type="button" className="tg-primary" onClick={() => void review(item.id, 'approve')}>Approve</button>
+          <button type="button" className="tg-secondary" onClick={() => void review(item.id, 'reject')}>Reject</button></span>}
+        {item.review === 'rejected' && <span className="tg-report-review">Rejected; later projects do not use it.</span>}
+      </li>)}</ul> : <p>No learned preferences yet.</p>}
     </section>
   </article>;
 }

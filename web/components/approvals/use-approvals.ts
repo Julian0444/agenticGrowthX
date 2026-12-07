@@ -16,7 +16,8 @@ async function request<T>(url: string, body?: unknown): Promise<T> {
   return data as T;
 }
 
-const fetchApprovals = () => request<{ approvals: ApprovalItem[] }>('/api/approvals').then(data => data.approvals);
+let lastCourseMode = true;
+const fetchApprovals = () => request<{ approvals: ApprovalItem[]; courseMode?: boolean }>('/api/approvals').then(data => { lastCourseMode = data.courseMode !== false; return data.approvals; });
 
 /** What happened after a decision, in plain words. Never claims a send that did not happen. */
 export function outcomeText(outcome: ExecuteOutcome | null, status: ApprovalRequest['status']): string {
@@ -34,17 +35,19 @@ export function outcomeText(outcome: ExecuteOutcome | null, status: ApprovalRequ
 export function useApprovals(enabled: boolean, ready: boolean, live: boolean) {
   const [approvals, setApprovals] = useState<ApprovalItem[]>([]);
   const [error, setError] = useState('');
+  const [courseMode, setCourseMode] = useState(true);
 
   const refresh = useCallback(async () => {
     const list = await fetchApprovals();
     setApprovals(list);
+    setCourseMode(lastCourseMode);
     return list;
   }, []);
 
   useEffect(() => {
     if (!enabled || !ready) return;
     let cancelled = false;
-    const load = () => fetchApprovals().then(list => { if (!cancelled) { setApprovals(list); setError(''); } })
+    const load = () => fetchApprovals().then(list => { if (!cancelled) { setApprovals(list); setCourseMode(lastCourseMode); setError(''); } })
       .catch(caught => { if (!cancelled) setError(caught instanceof Error ? caught.message : 'Approvals could not be loaded.'); });
     void load();
     const timer = setInterval(() => { void load(); }, live ? 3000 : 15000);
@@ -63,5 +66,5 @@ export function useApprovals(enabled: boolean, ready: boolean, live: boolean) {
     return result.approval;
   }, [refresh]);
 
-  return { approvals, pending: approvals.filter(item => item.status === 'pending'), error, refresh, decide, revise };
+  return { approvals, courseMode, pending: approvals.filter(item => item.status === 'pending'), error, refresh, decide, revise };
 }
