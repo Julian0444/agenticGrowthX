@@ -1,4 +1,6 @@
 import { randomUUID } from 'node:crypto';
+import { copyFileSync, existsSync, mkdirSync, readdirSync, rmSync, statSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
 import { database } from '@growthx/storage';
 import { runAllDueSchedules, sweepProjectNow } from '../lib/server/discovery/scheduler';
 import { recordMetrics } from '../lib/server/analytics/metrics';
@@ -17,6 +19,9 @@ import { appendTimelineEvent, createRun } from '../lib/server/workspace/reposito
 //   pnpm demo reply pricing            (pricing | interested | decline | out_of_office | unsubscribe)
 //   pnpm demo metrics <projectId>
 //   pnpm demo learn <projectId>
+//   pnpm demo snapshot save <name>     (copy the whole workspace, safe while the app runs)
+//   pnpm demo snapshot restore <name>  (stop the app and worker first, then restart them)
+//   pnpm demo snapshot list
 
 type Row = Record<string, unknown>;
 const db = () => database();
@@ -106,15 +111,53 @@ function learn(projectId: string): void {
   console.log('Project moved to Learn and an Analyst task was queued. Keep the worker running.');
 }
 
+// Snapshots: a known-good workspace (brief, project, found events, drafts) saved
+// after a real run and restored before a demo. Restoring replaces every project
+// in this workspace; the browser keeps its session because the session is saved too.
+const workspacePath = () => resolve(process.env.EVENT_GTM_WORKSPACE_PATH?.trim() || resolve(process.cwd(), '.data', 'workspace.sqlite'));
+const snapshotsDir = () => join(dirname(workspacePath()), 'snapshots');
+function snapshotFile(name: string | undefined): string {
+  if (!name || !/^[a-z0-9-]{1,40}$/.test(name)) throw new Error('Name the snapshot with lowercase letters, digits and dashes, for example: golden');
+  return join(snapshotsDir(), `${name}.sqlite`);
+}
+
+function snapshot(action: string | undefined, name: string | undefined): void {
+  if (action === 'list') {
+    const files = existsSync(snapshotsDir()) ? readdirSync(snapshotsDir()).filter(file => file.endsWith('.sqlite')) : [];
+    if (!files.length) console.log('No snapshots yet. Save one with: pnpm demo snapshot save golden');
+    for (const file of files) console.log(`${file.replace(/\.sqlite$/, '')}  ${statSync(join(snapshotsDir(), file)).mtime.toLocaleString()}`);
+    return;
+  }
+  const file = snapshotFile(name);
+  if (action === 'save') {
+    mkdirSync(snapshotsDir(), { recursive: true });
+    rmSync(file, { force: true });
+    // VACUUM INTO writes a consistent copy even while the app and worker are using the database.
+    db().exec(`VACUUM INTO '${file.replace(/'/g, "''")}'`);
+    console.log(`Saved snapshot "${name}". Restore it with: pnpm demo snapshot restore ${name}`);
+    return;
+  }
+  if (action === 'restore') {
+    if (!existsSync(file)) throw new Error(`No snapshot "${name}". Run: pnpm demo snapshot list`);
+    const target = workspacePath();
+    for (const suffix of ['-wal', '-shm']) rmSync(`${target}${suffix}`, { force: true });
+    copyFileSync(file, target);
+    console.log(`Restored "${name}". Now start the app and the worker again.`);
+    return;
+  }
+  throw new Error('Usage: pnpm demo snapshot save <name> | restore <name> | list');
+}
+
 async function main(): Promise<void> {
   const [command, argument] = process.argv.slice(2);
-  if (command === 'projects') projects();
+  if (command === 'snapshot') snapshot(argument, process.argv[4]);
+  else if (command === 'projects') projects();
   else if (command === 'schedules') await schedules();
   else if (command === 'sweep' && argument) sweep(argument);
   else if (command === 'reply') reply(argument ?? 'pricing');
   else if (command === 'metrics' && argument) metrics(argument);
   else if (command === 'learn' && argument) learn(argument);
-  else console.log('Usage: pnpm demo projects | schedules | sweep <projectId> | reply <pricing|interested|decline|out_of_office|unsubscribe> | metrics <projectId> | learn <projectId>');
+  else console.log('Usage: pnpm demo projects | schedules | sweep <projectId> | reply <pricing|interested|decline|out_of_office|unsubscribe> | metrics <projectId> | learn <projectId> | snapshot save|restore|list <name>');
 }
 
 main().catch(error => {
