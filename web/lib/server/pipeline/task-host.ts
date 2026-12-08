@@ -20,7 +20,7 @@ export interface TaskHostOptions {
   modelClient?: (claim: ClaimedTask) => AgentModelClient | undefined;
   /** When absent, Producer tasks finish without generating a cover. */
   coverGenerator?: CoverGenerator;
-  /** Public path for a preview, e.g. a /demo prefix for the prepared workspace. */
+  /** Public path for a preview on this deployment. */
   previewPath?: (previewId: string) => string;
   /** Runs after a claim and before dispatch, e.g. to set a recovery alarm. */
   onClaimed?: (claim: ClaimedTask) => void | Promise<void>;

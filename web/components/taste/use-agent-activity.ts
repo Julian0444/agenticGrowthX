@@ -1,6 +1,5 @@
 'use client';
 import { useEffect, useState } from 'react';
-import { workspaceHeaders } from '@/lib/client/workspace-request';
 import type { AgentActivity } from '@/lib/contracts/agent-activity';
 
 /** The team's live activity: polled every 3 seconds while anything is queued or running, every 8 when idle. */
@@ -10,7 +9,7 @@ export function useAgentActivity(enabled: boolean): AgentActivity {
   useEffect(() => {
     if (!enabled) return;
     let cancelled = false;
-    const load = () => fetch('/api/agent-activity', { cache: 'no-store', headers: workspaceHeaders() })
+    const load = () => fetch('/api/agent-activity', { cache: 'no-store' })
       .then(response => response.ok ? response.json() as Promise<AgentActivity> : null)
       .then(body => { if (!cancelled && body) setActivity(body); })
       .catch(() => undefined);

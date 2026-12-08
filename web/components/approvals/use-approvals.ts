@@ -1,6 +1,5 @@
 'use client';
 import { useCallback, useEffect, useState } from 'react';
-import { workspaceHeaders } from '@/lib/client/workspace-request';
 import type { ApprovalRequest, ExecuteOutcome, ExecutionRecord } from '@/lib/contracts/approval';
 
 export type ApprovalItem = ApprovalRequest & { execution: ExecutionRecord | null };
@@ -8,7 +7,7 @@ export type ApprovalItem = ApprovalRequest & { execution: ExecutionRecord | null
 async function request<T>(url: string, body?: unknown): Promise<T> {
   const response = await fetch(url, {
     method: body ? 'POST' : 'GET', cache: 'no-store',
-    headers: { ...workspaceHeaders(), ...(body ? { 'Content-Type': 'application/json' } : {}) },
+    headers: body ? { 'Content-Type': 'application/json' } : undefined,
     body: body ? JSON.stringify(body) : undefined,
   });
   const data = await response.json();

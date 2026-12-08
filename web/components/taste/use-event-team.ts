@@ -1,31 +1,25 @@
 'use client';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { EventActionId } from '@/lib/contracts/event-actions';
-import { workspaceHeaders } from '@/lib/client/workspace-request';
 import type { CompanyBrand } from '@/lib/contracts/company-brand';
 import type { EventDraftFields, EventDraftRecord, WorkspaceSnapshot } from '@/lib/contracts/agent-workspace';
-import type { EventDraft, TasteOpportunity } from '@/lib/demo/taste-labs';
 import type { TeamBrief } from '@/lib/contracts/event-brief';
 async function api<T>(url: string, body?: unknown, method?: string): Promise<T> {
   const verb = method ?? (body ? 'POST' : 'GET');
   const liveUrl = verb === 'GET' ? `${url}${url.includes('?') ? '&' : '?'}_refresh=${Date.now()}` : url;
-  const response = await fetch(liveUrl, { method: verb, cache: 'no-store', headers: { ...workspaceHeaders(), ...(body ? { 'Content-Type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined });
+  const response = await fetch(liveUrl, { method: verb, cache: 'no-store', headers: body ? { 'Content-Type': 'application/json' } : undefined, body: body ? JSON.stringify(body) : undefined });
   const data = await response.json();
   if (!response.ok) throw new Error(data.error || 'The event team could not complete that request.');
   return data as T;
 }
-export function useEventTeam(preparedDemo = false) {
+export function useEventTeam() {
   const [workspace, setWorkspace] = useState<WorkspaceSnapshot | null>(null);
   const [brand, setBrand] = useState<CompanyBrand | null>(null);
   const [error, setError] = useState('');
   const [running, setRunning] = useState(false);
   const [answer, setAnswer] = useState('');
-  const [editing, setEditing] = useState<string[]>([]);
-  const saveVersions = useRef<Record<string, number>>({});
-  const [mapping, setMapping] = useState<Record<string, string>>({});
   const ready = useRef<Promise<void> | null>(null);
   const activeRun = useRef<string | null>(null);
-  const timers = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
   const refresh = useCallback(async () => { const snapshot = await api<WorkspaceSnapshot>('/api/workspace'); setWorkspace(snapshot); return snapshot; }, []);
   const ensure = useCallback(() => {
     if (!ready.current) ready.current = api('/api/demo/session', {}).then(() => {}).catch(error => { ready.current = null; throw error; });
@@ -34,12 +28,11 @@ export function useEventTeam(preparedDemo = false) {
   useEffect(() => {
     let cancelled = false;
     void ensure().then(async () => {
-      const result = preparedDemo ? await api<{ workspace: WorkspaceSnapshot; brand: CompanyBrand }>('/api/demo/plan', {}) : null;
-      const [snapshot, branding] = result ? [result.workspace, { brand: result.brand }] : await Promise.all([api<WorkspaceSnapshot>('/api/workspace'), api<{ brand: CompanyBrand | null }>('/api/brand')]);
-      if (!cancelled) { setWorkspace(snapshot); setBrand(branding.brand); const current = snapshot.runs.find(run => ['queued', 'running'].includes(run.status)); if (current) { activeRun.current = current.id; setRunning(true); } setMapping(Object.fromEntries(snapshot.opportunities.flatMap(item => { const ref = item.evidenceIds.find(value => value.startsWith('research:taste:')); return ref ? [[ref.replace('research:taste:', ''), item.id]] : []; }))); }
+      const [snapshot, branding] = await Promise.all([api<WorkspaceSnapshot>('/api/workspace'), api<{ brand: CompanyBrand | null }>('/api/brand')]);
+      if (!cancelled) { setWorkspace(snapshot); setBrand(branding.brand); const current = snapshot.runs.find(run => ['queued', 'running'].includes(run.status)); if (current) { activeRun.current = current.id; setRunning(true); } }
     }).catch(error => { if (!cancelled) setError(error.message); });
     return () => { cancelled = true; };
-  }, [ensure, preparedDemo]);
+  }, [ensure]);
   useEffect(() => {
     if (brand?.status !== 'pending' && !running) return;
     const timer = setInterval(() => { void api<{ brand: CompanyBrand | null }>('/api/brand').then(result => setBrand(result.brand)).catch(error => setError(error.message)); }, 6000);
@@ -54,14 +47,14 @@ export function useEventTeam(preparedDemo = false) {
     await api('/api/briefs', { expectedVersion: snapshot.briefVersion, brief: { company: matchingBrand?.name || host, website: brief.website, objective: brief.goal === 'Partnerships' ? 'partnerships' : brief.goal === 'Community' ? 'feedback' : 'adoption', audience: brief.audience, topics: matchingBrand?.audience.join(', ') || brief.audience, geography: `${brief.city} first; worldwide alternatives when relevant`, from: brief.from, to: brief.to, preferences: brief.preferences, budget: brief.budget, currency: 'USD', constraints: 'Produce original event concepts, actionable sponsorship recommendations and editable event drafts. All owned dates, venues and costs are proposals. No sending, spending or public publishing.' } });
     return refresh();
   }, [ensure, refresh, brand]);
-  const askTeam = useCallback(async (objective: string, eventId?: string, projectId?: string | null) => {
+  const askTeam = useCallback(async (objective: string, opportunityId?: string, projectId?: string | null) => {
     await ensure();
     const snapshot = await refresh();
     if (!snapshot.latestBrief) throw new Error('Finish your brief to start the event team.');
     if (!snapshot.modelConfigured) throw new Error('No agent model is configured on this deployment yet.');
-    const result = await api<{ run: { id: string } }>('/api/runs', { objective, opportunityId: eventId ? mapping[eventId] ?? eventId : undefined, projectId: projectId ?? undefined, idempotencyKey: crypto.randomUUID() });
+    const result = await api<{ run: { id: string } }>('/api/runs', { objective, opportunityId, projectId: projectId ?? undefined, idempotencyKey: crypto.randomUUID() });
     activeRun.current = result.run.id; setRunning(true); setError(''); setAnswer('');
-  }, [ensure, refresh, mapping]);
+  }, [ensure, refresh]);
   const runEventAction = useCallback(async (action: EventActionId, opportunityId: string, projectId?: string | null) => {
     await ensure();
     const snapshot = await refresh();
@@ -103,25 +96,9 @@ export function useEventTeam(preparedDemo = false) {
     }, 2500);
     return () => { cancelled = true; clearInterval(timer); };
   }, [running]);
-  function saveDraft(event: TasteOpportunity, draft: EventDraft) {
-    setEditing(current => current.includes(event.id) ? current : [...current, event.id]);
-    const sequence = (saveVersions.current[event.id] ?? 0) + 1;
-    saveVersions.current[event.id] = sequence;
-    clearTimeout(timers.current[event.id]);
-    timers.current[event.id] = setTimeout(() => {
-      void (async () => {
-        await ensure(); const snapshot = await refresh();
-        const record = snapshot.drafts.find(item => item.opportunityId === mapping[event.id]);
-        if (!record) throw new Error('Open your event plan to save this draft to the workspace.');
-        await api<EventDraftRecord>(`/api/drafts/${record.id}`, { expectedVersion: record.version, fields: { ...record.fields, title: draft.title, description: draft.description, audience: draft.audience, proposedDetails: { date: draft.date, time: draft.time, venue: draft.venue, capacity: draft.capacity }, productionBrief: `${event.recommendation}\nProposed only: ${draft.date}, ${draft.time}, ${draft.venue}. Capacity: ${draft.capacity}.` } }, 'PATCH');
-        await refresh();
-        if (saveVersions.current[event.id] === sequence) setEditing(current => current.filter(id => id !== event.id));
-      })().catch(error => setError(error.message));
-    }, 600);
-  }
   async function saveRecord(record: EventDraftRecord, fields: EventDraftFields) {
     await api(`/api/drafts/${record.id}`, { expectedVersion: record.version, fields }, 'PATCH');
     await refresh();
   }
-  return { workspace, brand, error, running, answer, mapping, editing, extractBrand, saveBrief, saveDraft, saveRecord, askTeam, runEventAction, retryRun, refresh, clearAnswer: () => setAnswer(''), clearError: () => setError('') };
+  return { workspace, brand, error, running, answer, extractBrand, saveBrief, saveRecord, askTeam, runEventAction, retryRun, refresh, clearAnswer: () => setAnswer(''), clearError: () => setError('') };
 }

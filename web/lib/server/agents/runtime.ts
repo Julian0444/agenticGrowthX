@@ -12,7 +12,6 @@ import { defaultModelClient, isModelChain, isProviderFailure, markProviderDown, 
 import { getRoleDefinition } from './roles';
 import * as workspaceRepository from '../workspace/repository';
 import { groundEventDesign } from '../taste/client';
-import { TASTE_OPPORTUNITIES, budgetRange } from '../../demo/taste-labs';
 import type { EventDesignBrief } from '../../contracts/company-brand';
 import type { ExitCriterionResult, ProjectState } from '../../contracts/project';
 import { PLAYBOOK_EXIT_CRITERIA } from '../pipeline/playbooks';
@@ -810,9 +809,8 @@ async function toolHandler(
     }
     case 'readBrand': return context.store.readCompanyBrand(context.workspaceId);
     case 'readEventResearch': {
-      const opportunity = checkOpportunity(context, args.opportunityId);
-      const research = TASTE_OPPORTUNITIES.find(event => opportunity.evidenceIds.includes(`research:taste:${event.id}`));
-      return research ? { ...research, planningCash: budgetRange(research), reviewedAt: '2026-09-28', note: 'Curated research. Proposed owned events are unconfirmed; sponsor fees are unknown. Source links are evidence references, not live verification.' } : { note: 'No curated research attached. Use the catalog and its sources.' };
+      checkOpportunity(context, args.opportunityId);
+      return { note: 'No curated research attached. Use the catalog and its sources.' };
     }
     case 'saveBrandAnalysis': {
       const brand = context.store.readCompanyBrand(context.workspaceId);
@@ -1092,10 +1090,7 @@ async function toolHandler(
     case 'readContact': {
       const opportunity = checkOpportunity(context, args.opportunityId);
       const eventId = opportunity.catalogEventId;
-      if (!eventId) {
-        const research = TASTE_OPPORTUNITIES.find(event => opportunity.evidenceIds.includes(`research:taste:${event.id}`));
-        return research ? { organizations: research.partners, nextSteps: research.nextSteps, sources: research.sources, note: 'Potential collaborators and public organizer channels only. Nothing has been sent or agreed.' } : { organizations: [], note: 'No catalog contact is attached.' };
-      }
+      if (!eventId) return { organizations: [], note: 'No catalog contact is attached.' };
       const detail = getEventDetail(eventId);
       if (!detail) return { organizations: [], note: 'Catalog details are unavailable.' };
       return { organizations: detail.roles.filter(role => role.role.toLowerCase().includes('sponsor')).slice(0, 12).map(role => ({ organization: role.name, domain: role.domain, role: role.role, source: role.source?.url ?? null })), note: 'The research catalog contains organizations, not verified individual contacts or permission to contact them.' };

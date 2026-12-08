@@ -1,6 +1,5 @@
 'use client';
 import { useCallback, useEffect, useState } from 'react';
-import { workspaceHeaders } from '@/lib/client/workspace-request';
 import type { ProjectReport, ReportMetrics, WorkspacePreference } from '@/lib/contracts/report';
 
 // The post-event report: what the sources recorded, the ratios that are
@@ -18,7 +17,7 @@ const money = (value: number, currency: string) => new Intl.NumberFormat('en-US'
 export function ProjectReportView({ projectId }: { projectId: string }) {
   const [data, setData] = useState<ReportResponse | null>(null);
   const [error, setError] = useState('');
-  const load = useCallback(() => fetch(`/api/projects/${encodeURIComponent(projectId)}/report`, { cache: 'no-store', headers: workspaceHeaders() })
+  const load = useCallback(() => fetch(`/api/projects/${encodeURIComponent(projectId)}/report`, { cache: 'no-store' })
     .then(async response => { const body = await response.json(); if (!response.ok) throw new Error(body.error || 'The report could not be loaded.'); return body as ReportResponse; }), [projectId]);
   useEffect(() => {
     let cancelled = false;
@@ -29,7 +28,7 @@ export function ProjectReportView({ projectId }: { projectId: string }) {
   }, [load]);
   const review = async (id: string, action: 'approve' | 'reject') => {
     try {
-      const response = await fetch(`/api/preferences/${encodeURIComponent(id)}/${action}`, { method: 'POST', cache: 'no-store', headers: { ...workspaceHeaders(), 'content-type': 'application/json' }, body: '{}' });
+      const response = await fetch(`/api/preferences/${encodeURIComponent(id)}/${action}`, { method: 'POST', cache: 'no-store', headers: { 'content-type': 'application/json' }, body: '{}' });
       const body = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(body.error || 'The preference could not be updated.');
       setData(await load());

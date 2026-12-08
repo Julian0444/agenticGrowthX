@@ -6,12 +6,10 @@ import { runDueSchedules } from '../lib/server/discovery/scheduler';
 import { ApprovalStateError, decideFromRequest, listApprovalsForRequest, reviseFromRequest } from '../lib/server/executor/api';
 import { createProjectFromRequest, listProjectSummaries, readProjectDetail, readProjectReport } from '../lib/server/pipeline/project-api';
 import { extractCompanyBrand, groundEventDesign, refreshCompanyBrand } from '../lib/server/taste/client';
-import { TASTE_OPPORTUNITIES } from '../lib/demo/taste-labs';
 import type { ResearchBrief } from '../lib/contracts/event-gtm';
 import type { EventDraftFields } from '../lib/contracts/agent-workspace';
 import { validPreferences } from '../lib/contracts/event-brief';
 import { getEventDetail } from './catalog';
-import { loadPreparedDemo } from '../lib/server/prepared-demo';
 import { generateEventCover, readEventCover } from './event-covers';
 import { shareToken, readShare, publicPreview, escapeHtml } from './shared-preview';
 import type { EventPagePreview } from '../lib/server/workspace/repository';
@@ -67,20 +65,16 @@ export class EventWorkspace extends DurableObject<Env> {
     // Secrets belong to this deployment, never to browser bundles or model prompts.
     process.env.TASTE_API_KEY = env.TASTE_API_KEY ?? '';
   }
-  private async preparedMode(): Promise<boolean> {
-    return Boolean(await this.ctx.storage.get<boolean>('prepared-mode'));
-  }
-  private coverGenerator(demo: boolean): CoverGenerator {
+  private coverGenerator(): CoverGenerator {
     return {
       generate: async ({ fields, brand }) => {
         const generated = await generateEventCover(this.ctx.storage, this.env.AI, fields, brand);
-        return { ...generated, url: `/api/${demo ? 'demo/' : ''}covers/${generated.id}`, provider: 'cloudflare-workers-ai' };
+        return { ...generated, url: `/api/covers/${generated.id}`, provider: 'cloudflare-workers-ai' };
       },
     };
   }
   private async createCover(id: string, opportunityId: string) {
-    const demo = await this.preparedMode();
-    return generateCoverAndPreview(id, opportunityId, this.coverGenerator(demo), previewId => `${demo ? '/demo' : ''}/preview/${previewId}`);
+    return generateCoverAndPreview(id, opportunityId, this.coverGenerator(), previewId => `/preview/${previewId}`);
   }
   async handle(request: Request): Promise<Response> {
     return inWorkspace(this.ctx.storage, async () => {
@@ -102,11 +96,6 @@ export class EventWorkspace extends DurableObject<Env> {
           if (snapshot.tasks.some(task => ['queued', 'running'].includes(task.status))) await this.ctx.storage.setAlarm(Date.now() + 1000);
           return Response.json({ ...snapshot, modelConfigured: Boolean(this.env.BRAINBASE_API_KEY), provider: 'brainbase', opportunities: snapshot.opportunities.map(item => ({ ...item, event: item.catalogEventId ? getEventDetail(item.catalogEventId) : null })) });
         }
-        if (path === '/api/demo/plan' && method === 'POST') {
-          if (request.headers.get('X-GrowthX-Workspace') === 'prepared-demo') await this.ctx.storage.put('prepared-mode', true);
-          const result = loadPreparedDemo(id, request.headers.get('X-GrowthX-Workspace') === 'prepared-demo' ? '/demo/preview' : '/preview');
-          return Response.json({ ...result, workspace: { ...result.workspace, modelConfigured: Boolean(this.env.BRAINBASE_API_KEY), provider: 'brainbase', opportunities: result.workspace.opportunities.map(item => ({ ...item, event: item.catalogEventId ? getEventDetail(item.catalogEventId) : null })) } });
-        }
         if (path === '/api/briefs' && method === 'POST') {
           const brief = body.brief as ResearchBrief;
           if (!brief || !validPreferences(brief.preferences) || !['company', 'website', 'objective', 'audience', 'topics', 'geography', 'from', 'to', 'budget', 'currency', 'constraints'].every(key => typeof (brief as unknown as Record<string, unknown>)[key] === 'string') || JSON.stringify(brief).length > 24_000) throw new TypeError('Complete the company brief.');
@@ -116,17 +105,6 @@ export class EventWorkspace extends DurableObject<Env> {
           if (method === 'GET') return Response.json({ configured: Boolean(this.env.TASTE_API_KEY), brand: await refreshCompanyBrand(id) });
           if (typeof body.website !== 'string' || body.website.length > 500) throw new TypeError('Enter your company website.');
           return Response.json({ brand: await extractCompanyBrand(id, body.website) });
-        }
-        if (path === '/api/taste-plan' && method === 'POST') {
-          const before = repository.readWorkspaceSnapshot(id);
-          const mapping: Record<string, string> = {};
-          for (const event of TASTE_OPPORTUNITIES) {
-            const ref = `research:taste:${event.id}`;
-            const opportunity = before.opportunities.find(item => item.evidenceIds.includes(ref)) ?? repository.createOpportunity(id, { title: event.title, action: event.kind, state: event.kind === 'host' ? 'proposal' : 'needs_review', rationale: event.recommendation, evidenceIds: [ref, ...event.sources.map(source => source.url)] });
-            mapping[event.id] = opportunity.id;
-            if (event.draft && !before.drafts.some(draft => draft.opportunityId === opportunity.id)) repository.createDraft(id, opportunity.id, { ...event.draft, format: event.format, agenda: event.agenda.map(item => `${item.time}: ${item.activity}`).join('\n'), host: 'Taste Labs · proposed', cta: 'Registration not open', date: '', timezone: '', location: '', productionBrief: event.recommendation, proposedDetails: { date: event.draft.date, time: event.draft.time, venue: event.draft.venue, capacity: event.draft.capacity }, sourceRefs: [ref, ...event.sources.map(source => source.url)] }, 'user');
-          }
-          return Response.json({ mapping, workspace: { ...repository.readWorkspaceSnapshot(id), modelConfigured: Boolean(this.env.BRAINBASE_API_KEY) } });
         }
         if (path === '/api/projects' && method === 'GET') return Response.json({ projects: listProjectSummaries(id) });
         const reportPath = path.match(/^\/api\/projects\/([A-Za-z0-9_-]{1,80})\/report$/);
@@ -185,7 +163,7 @@ export class EventWorkspace extends DurableObject<Env> {
           if (opportunityId && !stored) throw new TypeError('Save the event draft first.');
           const fields: EventDraftFields = stored?.fields ?? { title: draft.title, description: draft.description, audience: draft.audience, format: 'Proposed event', agenda: '', host: brand.name, cta: 'Registration not open', date: draft.date ? `${draft.date} · proposed` : '', timezone: '', location: draft.venue ? `${draft.venue} · unconfirmed` : '', productionBrief: design.enhancedPrompt, sourceRefs: [brand.sourceUrl] };
           const preview = repository.provisionEventPreview(id, { opportunityId, fields, brand, design });
-          const previewUrl = `${request.headers.get('X-GrowthX-Workspace') === 'prepared-demo' ? '/demo' : ''}/preview/${preview.id}`;
+          const previewUrl = `/preview/${preview.id}`;
           if (opportunityId) { const run = repository.readWorkspaceSnapshot(id).runs[0]; if (run) repository.appendTimelineEvent(id, { runId: run.id, opportunityId, role: 'producer', kind: 'preview.provisioned', message: 'A Taste event landing is ready.', metadata: { url: previewUrl, visibility: 'private' } }); }
           return Response.json({ design, brand, previewUrl });
         }
@@ -200,14 +178,13 @@ export class EventWorkspace extends DurableObject<Env> {
     await inWorkspace(this.ctx.storage, async () => {
       const apiKey = this.env.BRAINBASE_API_KEY;
       if (!apiKey) return;
-      const demo = await this.preparedMode();
       const result = await runNextTask({
         workerId: `cloudflare-${this.ctx.id.toString().slice(0, 12)}`,
         leaseMs: 15 * 60_000,
         resumeOwned: true,
         modelClient: claim => brainbaseClientForClaim(claim, { apiKey, requestBudget: 20, infrastructure: 'cloudflare', resume: true }),
-        coverGenerator: this.coverGenerator(demo),
-        previewPath: previewId => `${demo ? '/demo' : ''}/preview/${previewId}`,
+        coverGenerator: this.coverGenerator(),
+        previewPath: previewId => `/preview/${previewId}`,
         // An alarm survives restarts and revisits a leased task if the instance exits.
         onClaimed: () => this.ctx.storage.setAlarm(Date.now() + 15 * 60_000),
       });
@@ -284,16 +261,15 @@ export default {
     }
     if (!existing) return Response.json({ error: 'Open your workspace to continue.' }, { status: 401 });
     if (url.pathname === '/api/auth/session' && request.method === 'GET') return Response.json({ signedIn: true, verified: false, demoMode: true }, { headers: { 'Cache-Control': 'no-store' } });
-    const namespace = request.headers.get('X-GrowthX-Workspace') === 'prepared-demo' || url.pathname.startsWith('/api/demo/covers/') ? `${existing}:prepared` : existing;
     const sharing = url.pathname.match(/^\/api\/previews\/([a-f0-9]{24})\/share$/);
     if (sharing && request.method === 'POST') {
-      const preview = await env.WORKSPACES.getByName(namespace).handle(new Request(`${url.origin}/api/previews/${sharing[1]}`));
+      const preview = await env.WORKSPACES.getByName(existing).handle(new Request(`${url.origin}/api/previews/${sharing[1]}`));
       if (!preview.ok) return Response.json({ error: 'Open a saved landing first.' }, { status: 404 });
       const expires = Date.now() + 7 * 86_400_000;
-      const token = await shareToken({ workspace: namespace, preview: sharing[1], expires }, env.SESSION_SECRET);
+      const token = await shareToken({ workspace: existing, preview: sharing[1], expires }, env.SESSION_SECRET);
       return Response.json({ url: `${url.origin}/share/${token}`, expiresAt: new Date(expires).toISOString() }, { headers: { 'Cache-Control': 'no-store' } });
     }
-    const response = await env.WORKSPACES.getByName(namespace).handle(request);
+    const response = await env.WORKSPACES.getByName(existing).handle(request);
     response.headers.set('Cache-Control', 'no-store');
     return response;
   },

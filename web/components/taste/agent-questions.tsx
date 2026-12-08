@@ -1,6 +1,5 @@
 'use client';
 import { useState } from 'react';
-import { workspaceHeaders } from '@/lib/client/workspace-request';
 import { ROLE_ACTIVITY, TEAM_PERSONAS, type AgentQuestion } from '@/lib/contracts/agent-activity';
 
 // Questions the team is waiting on, answered with one click on a suggested
@@ -9,7 +8,7 @@ import { ROLE_ACTIVITY, TEAM_PERSONAS, type AgentQuestion } from '@/lib/contract
 const personaFor = (role: string) => TEAM_PERSONAS.find(persona => (persona.roles as readonly string[]).includes(role)) ?? TEAM_PERSONAS[0];
 
 async function sendAnswer(taskId: string, answer: string) {
-  const response = await fetch('/api/questions/answer', { method: 'POST', headers: { ...workspaceHeaders(), 'Content-Type': 'application/json' }, body: JSON.stringify({ taskId, answer }) });
+  const response = await fetch('/api/questions/answer', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ taskId, answer }) });
   const body = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error((body as { error?: string }).error || 'The answer could not be sent.');
 }

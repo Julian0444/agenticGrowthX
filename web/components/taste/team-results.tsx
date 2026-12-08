@@ -6,11 +6,10 @@ import { formatEventDates, MatchBadge, originLabel } from '@/components/taste/ev
 import { EventResultsView } from '@/components/taste/event-results';
 import type { EventFacts } from '@/lib/events/event-facts';
 import type { MatchScore } from '@/lib/events/keyword-match';
-import { workspaceHeaders } from '@/lib/client/workspace-request';
 import { Copy, Download, MapPin, Users, Image as ImageIcon, Lamp, Utensils, Wallet } from 'lucide-react';
 import type { CompanyBrand } from '@/lib/contracts/company-brand';
 import type { EventDraftFields, EventDraftRecord, WorkspaceOpportunity, WorkspaceSnapshot } from '@/lib/contracts/agent-workspace';
-import { TASTE_OPPORTUNITIES } from '@/lib/demo/taste-labs';
+import { FALLBACK_VISUAL } from './plan-event';
 import { EventCover } from './taste-map';
 
 export function teamOutput(workspace: WorkspaceSnapshot | null, opportunityId?: string) {
@@ -24,13 +23,12 @@ export function teamOutput(workspace: WorkspaceSnapshot | null, opportunityId?: 
     const draft = result?.toolCalls?.outreachDrafts?.[0];
     if (typeof draft?.body === 'string') { outreach = `${draft.subject ?? ''}\n\n${draft.body}${draft.questions?.length ? `\n\n${draft.questions.map((question, index) => `${index + 1}. ${question}`).join('\n')}` : ''}`.trim(); break; }
   }
-  return { previewUrl: typeof url === 'string' && /^\/(?:demo\/)?preview\/[a-f0-9]+$/.test(url) ? (typeof window !== 'undefined' && window.location.pathname === '/demo' && url.startsWith('/preview/') ? `/demo${url}` : url) : undefined, outreach };
+  return { previewUrl: typeof url === 'string' && /^\/preview\/[a-f0-9]+$/.test(url) ? url : undefined, outreach };
 }
 const actionLabel = (action: WorkspaceOpportunity['action']) => action === 'host' ? 'Create' : action === 'sponsor' ? 'Partner' : 'Explore';
 export function TeamCard({ opportunity, draft, brand, onClick, facts, match }: { opportunity: WorkspaceOpportunity; draft?: EventDraftRecord; brand: CompanyBrand | null; onClick: () => void; facts?: EventFacts; match?: MatchScore }) {
-  const visual = TASTE_OPPORTUNITIES[opportunity.action === 'host' ? 0 : 1];
   const coverUrl = draft?.fields.coverImageUrl || facts?.imageUrl || (opportunity.action === 'host' ? brand?.imagery?.[0]?.url : undefined);
-  const cover = coverUrl ? { ...visual, image: coverUrl } : visual;
+  const cover = { ...FALLBACK_VISUAL[opportunity.action === 'host' ? 'host' : 'sponsor'], shortTitle: draft?.fields.title ?? opportunity.title, ...(coverUrl ? { image: coverUrl } : {}) };
   if (facts && opportunity.action !== 'host') {
     const place = [facts.city, facts.country].filter(Boolean).join(', ');
     return <button className="tg-event-card tg-found-card" onClick={onClick}>
@@ -99,19 +97,19 @@ export function TeamDetails({ opportunity, draft, brand, previewUrl, outreach, o
     if (!fields) return;
     setBusy(true);
     try {
-      const response = await fetch('/api/event-design', { method: 'POST', headers: { ...workspaceHeaders(), 'Content-Type': 'application/json' }, body: JSON.stringify({ opportunityId: opportunity.id, draft: fields }) });
+      const response = await fetch('/api/event-design', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ opportunityId: opportunity.id, draft: fields }) });
       const data = await response.json(); if (!response.ok) throw new Error(data.error); setPageUrl(data.previewUrl); setStatus('Your Taste landing is ready.');
     } catch (error) { setStatus(error instanceof Error ? error.message : 'Could not prepare the page.'); }
     finally { setBusy(false); }
   }
   async function generateCover() {
     setBusy(true); setStatus('Generating your event artwork…');
-    try { const response = await fetch('/api/event-cover', { method: 'POST', headers: { ...workspaceHeaders(), 'Content-Type': 'application/json' }, body: JSON.stringify({ opportunityId: opportunity.id }) }); const data = await response.json(); if (!response.ok) throw new Error(data.error || 'Cover generation is available on the Cloudflare app.'); setFields(data.draft.fields); setPageUrl(data.previewUrl); setStatus('Cover ready. Your landing has been updated.'); }
+    try { const response = await fetch('/api/event-cover', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ opportunityId: opportunity.id }) }); const data = await response.json(); if (!response.ok) throw new Error(data.error || 'Cover generation is available on the Cloudflare app.'); setFields(data.draft.fields); setPageUrl(data.previewUrl); setStatus('Cover ready. Your landing has been updated.'); }
     catch (error) { setStatus(error instanceof Error ? error.message : 'The image could not be generated.'); } finally { setBusy(false); }
   }
   async function share() {
     if (!pageUrl) return; setBusy(true);
-    try { const id = pageUrl.split('/').at(-1); const response = await fetch(`/api/previews/${id}/share`, { method: 'POST', headers: workspaceHeaders() }); const data = await response.json(); if (!response.ok) throw new Error(data.error || 'Share links are available on the Cloudflare app.'); setShareUrl(data.url); await navigator.clipboard.writeText(data.url).catch(() => {}); setStatus('Share link ready. It opens for anyone with the link for 7 days.'); }
+    try { const id = pageUrl.split('/').at(-1); const response = await fetch(`/api/previews/${id}/share`, { method: 'POST' }); const data = await response.json(); if (!response.ok) throw new Error(data.error || 'Share links are available on the Cloudflare app.'); setShareUrl(data.url); await navigator.clipboard.writeText(data.url).catch(() => {}); setStatus('Share link ready. It opens for anyone with the link for 7 days.'); }
     catch (error) { setStatus(error instanceof Error ? error.message : 'Could not prepare the share link.'); } finally { setBusy(false); }
   }
   async function copy(destination: string) {

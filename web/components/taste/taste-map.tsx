@@ -5,20 +5,20 @@ import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { Map as MapInstance, Marker } from 'maplibre-gl';
 import { LocateFixed, Minus, Plus } from 'lucide-react';
-import type { TasteOpportunity } from '@/lib/demo/taste-labs';
+import type { PlanEvent } from './plan-event';
 import 'maplibre-gl/dist/maplibre-gl.css';
 
 type Engine = { map: MapInstance; api: typeof import('maplibre-gl') };
-type Props = { events: TasteOpportunity[]; selectedId?: string; onSelect: (id: string) => void; world?: boolean; preview?: boolean; city?: string };
+type Props = { events: PlanEvent[]; selectedId?: string; onSelect: (id: string) => void; world?: boolean; preview?: boolean; city?: string };
 
-export function EventCover({ event, className = '' }: { event: TasteOpportunity; className?: string }) {
+export function EventCover({ event, className = '' }: { event: Pick<PlanEvent, 'image' | 'imagePosition' | 'color' | 'shortTitle'>; className?: string }) {
   const [failed, setFailed] = useState(false);
   return <div className={`tg-cover ${className}`} style={{ backgroundColor: event.color }}>
     {failed || !event.image ? <span className="tg-cover-fallback">{event.shortTitle}</span> : <img src={event.image} alt="" style={{ objectPosition: event.imagePosition }} onError={() => setFailed(true)} />}
   </div>;
 }
 
-function PhotoPin({ engine, event, selected, onSelect, offset = [0, 0], clusterCount }: { engine: Engine; event: TasteOpportunity; selected: boolean; onSelect: Props['onSelect']; offset?: [number, number]; clusterCount?: number }) {
+function PhotoPin({ engine, event, selected, onSelect, offset = [0, 0], clusterCount }: { engine: Engine; event: PlanEvent; selected: boolean; onSelect: Props['onSelect']; offset?: [number, number]; clusterCount?: number }) {
   const [element] = useState(() => document.createElement('div'));
   const markerRef = useRef<Marker | null>(null);
   useEffect(() => {

@@ -1,6 +1,5 @@
 'use client';
 import { useEffect, useState } from 'react';
-import { workspaceHeaders } from '@/lib/client/workspace-request';
 import type { EventResults } from '@/lib/contracts/event-results';
 
 // What the team has produced for this event: who to contact, what is waiting
@@ -18,7 +17,7 @@ export function EventResultsView({ opportunityId, onOpenApprovals }: { opportuni
   const [results, setResults] = useState<EventResults | null>(null);
   useEffect(() => {
     let cancelled = false;
-    const load = () => fetch(`/api/opportunities/${encodeURIComponent(opportunityId)}/results`, { cache: 'no-store', headers: workspaceHeaders() })
+    const load = () => fetch(`/api/opportunities/${encodeURIComponent(opportunityId)}/results`, { cache: 'no-store' })
       .then(response => response.ok ? response.json() as Promise<EventResults> : null)
       .then(body => { if (!cancelled && body) setResults(body); })
       .catch(() => undefined);

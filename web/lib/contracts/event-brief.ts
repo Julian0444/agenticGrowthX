@@ -2,7 +2,8 @@ import type { ResearchBrief } from './event-gtm';
 
 export type EventPreferences = Partial<Record<'companyDescription' | 'successMetric' | 'guestCount' | 'formats' | 'existingEvents' | 'partners' | 'atmosphere' | 'accessibility' | 'notes', string>>;
 export interface TeamBrief { website: string; goal: string; audience: string; budget: string; city: string; from: string; to: string; preferences: EventPreferences }
-export const DEFAULT_BRIEF: TeamBrief = { website: 'tastelabs.com', goal: 'Product adoption', audience: 'Developers & design engineers building AI apps', budget: '15000', city: 'San Francisco', from: '2026-10-01', to: '2026-11-30', preferences: {} };
+/** An empty brief. The planning window comes from upcomingWindow(), so it never starts in the past. */
+export const DEFAULT_BRIEF: TeamBrief = { website: '', goal: 'Product adoption', audience: '', budget: '15000', city: 'San Francisco', from: '', to: '', preferences: {} };
 /** A new company's planning window: today through the next two months, in local dates. */
 export function upcomingWindow(now = new Date()): Pick<TeamBrief, 'from' | 'to'> {
   const day = (date: Date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;

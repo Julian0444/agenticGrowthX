@@ -1,6 +1,5 @@
 'use client';
 import { useCallback, useEffect, useState } from 'react';
-import { workspaceHeaders } from '@/lib/client/workspace-request';
 import type { CreateProjectRequest, ProjectSummary } from '@/lib/contracts/project';
 
 const ACTIVE_KEY = 'growthx:active-project:v1';
@@ -10,7 +9,7 @@ export type ProjectControl = 'pause' | 'resume' | 'restart' | 'move';
 async function request<T>(url: string, body?: unknown, method?: 'POST' | 'PATCH' | 'DELETE'): Promise<T> {
   const response = await fetch(url, {
     method: method ?? (body ? 'POST' : 'GET'), cache: 'no-store',
-    headers: { ...workspaceHeaders(), ...(body ? { 'Content-Type': 'application/json' } : {}) },
+    headers: body ? { 'Content-Type': 'application/json' } : undefined,
     body: body ? JSON.stringify(body) : undefined,
   });
   const data = await response.json();
