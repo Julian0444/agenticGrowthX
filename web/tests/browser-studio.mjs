@@ -37,7 +37,7 @@ try {
   await page.screenshot({ path: 'test-results/studio-start.png', fullPage: true });
 
   const steps = page.getByRole('navigation', { name: 'Project steps' });
-  for (const [name, heading] of [['Brief', 'Brief'], ['Rank', 'Rank'], ['Reach out', 'Reach out'], ['Launch', 'Launch'], ['Feedback', 'Feedback → brief']]) {
+  for (const [name, heading] of [['Brief', 'Brief'], ['Rank', 'Rank'], ['Reach out', 'Reach out'], ['Promote', 'Promote'], ['Feedback', 'Feedback → brief']]) {
     await steps.getByRole('button', { name: new RegExp(name) }).click();
     await page.getByRole('heading', { level: 2, name: heading, exact: true }).waitFor();
   }
