@@ -1,5 +1,5 @@
-import { TasteWorkspace } from '@/components/taste/taste-workspace';
+import { Studio } from '@/components/studio/studio';
 
 export default function Page() {
-  return <TasteWorkspace />;
+  return <Studio />;
 }
