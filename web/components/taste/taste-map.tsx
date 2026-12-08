@@ -18,7 +18,7 @@ export function EventCover({ event, className = '' }: { event: Pick<PlanEvent, '
   </div>;
 }
 
-function PhotoPin({ engine, event, selected, onSelect, offset = [0, 0], clusterCount }: { engine: Engine; event: PlanEvent; selected: boolean; onSelect: Props['onSelect']; offset?: [number, number]; clusterCount?: number }) {
+function PhotoPin({ engine, event, selected, onSelect, offset = [0, 0], clusterCount, city }: { engine: Engine; event: PlanEvent; selected: boolean; onSelect: Props['onSelect']; offset?: [number, number]; clusterCount?: number; city: string }) {
   const [element] = useState(() => document.createElement('div'));
   const markerRef = useRef<Marker | null>(null);
   useEffect(() => {
@@ -31,11 +31,16 @@ function PhotoPin({ engine, event, selected, onSelect, offset = [0, 0], clusterC
     const markerElement = markerRef.current?.getElement();
     if (markerElement) markerElement.style.zIndex = selected ? '10' : '2';
   }, [selected]);
-  return createPortal(<button className="tg-photo-pin" data-kind={event.kind} data-source={event.source} aria-pressed={selected} onClick={() => onSelect(event.id)} aria-label={clusterCount ? `Explore ${clusterCount} opportunities in San Francisco` : `Open ${event.title}. ${event.locationNote}`}>
+  return createPortal(<button className="tg-photo-pin" data-kind={event.kind} data-source={event.source} aria-pressed={selected} onClick={() => onSelect(event.id)} aria-label={clusterCount ? `Explore ${clusterCount} opportunities in ${city}` : `Open ${event.title}. ${event.locationNote}`}>
     <EventCover event={event} />
-    <span className="tg-pin-name">{clusterCount ? 'San Francisco' : event.shortTitle}</span>
+    <span className="tg-pin-name">{clusterCount ? city : event.shortTitle}</span>
     <span className="tg-pin-corner">{clusterCount ?? (event.source === 'web' ? '≈' : '')}</span>
   </button>, element);
+}
+
+/** Where the map rests for the brief's city. San Francisco sits slightly off its center so the bay stays in view. */
+function cityView(city: string, preview: boolean): [number, number] {
+  return city === 'San Francisco' ? [-122.425, preview ? 37.791 : 37.7855] : CITY_CENTERS[city] ?? CITY_CENTERS['San Francisco'];
 }
 
 export function TasteMap({ events, selectedId, onSelect, world = false, preview = false, city = 'San Francisco' }: Props) {
@@ -72,7 +77,7 @@ export function TasteMap({ events, selectedId, onSelect, world = false, preview 
     if (!engine) return;
     const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     if (world) engine.map.fitBounds([[-123, 35], [26, 61]], { padding: { top: 110, bottom: 140, left: 90, right: 90 }, duration: reduce ? 0 : 850 });
-    else engine.map.easeTo({ center: city === 'San Francisco' ? [-122.425, preview ? 37.791 : 37.7855] : CITY_CENTERS[city] ?? CITY_CENTERS['San Francisco'], zoom: preview ? 12.65 : 12.6, duration: reduce ? 0 : 600 });
+    else engine.map.easeTo({ center: cityView(city, preview), zoom: preview ? 12.65 : 12.6, duration: reduce ? 0 : 600 });
   }, [engine, world, preview, city]);
   useEffect(() => {
     if (!engine) return;
@@ -99,12 +104,12 @@ export function TasteMap({ events, selectedId, onSelect, world = false, preview 
   function reset() {
     if (!engine) return;
     if (world) engine.map.fitBounds([[-123, 35], [26, 61]], { padding: 100, duration: 0 });
-    else engine.map.easeTo({ center: [-122.425, 37.7855], zoom: 12.6, duration: 0 });
+    else engine.map.easeTo({ center: cityView(city, preview), zoom: 12.6, duration: 0 });
   }
   return <div className={`tg-map ${preview ? 'tg-map-preview' : ''}`}>
     <div className="tg-map-canvas" ref={container} aria-label="Map of event opportunities" />
     <svg className="tg-map-connectors" aria-hidden="true">{Object.entries(positions).filter(([, p]) => p.offset.some(Boolean)).map(([id, p]) => <g key={id}><line x1={p.x} y1={p.y} x2={p.x + p.offset[0]} y2={p.y + p.offset[1] - 4} /><circle cx={p.x} cy={p.y} r="2.5" /></g>)}</svg>
-    {engine && pins.map(event => <PhotoPin key={event.id} engine={engine} event={event} selected={event.id === selectedId} onSelect={onSelect} offset={positions[event.id]?.offset} clusterCount={world && event.region === 'sf' ? sfEvents.length : undefined} />)}
+    {engine && pins.map(event => <PhotoPin key={event.id} engine={engine} event={event} selected={event.id === selectedId} onSelect={onSelect} offset={positions[event.id]?.offset} clusterCount={world && event.region === 'sf' ? sfEvents.length : undefined} city={city} />)}
     {error && <div className="tg-map-error">The map couldn’t load. All opportunities are available in the list.</div>}
     {!preview && <div className="tg-map-controls"><button aria-label="Zoom in" onClick={() => engine?.map.zoomIn()}><Plus size={17} /></button><button aria-label="Zoom out" onClick={() => engine?.map.zoomOut()}><Minus size={17} /></button><button aria-label="Reset map" onClick={reset}><LocateFixed size={17} /></button></div>}
   </div>;
