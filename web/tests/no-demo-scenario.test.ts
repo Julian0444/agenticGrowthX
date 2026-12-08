@@ -5,6 +5,7 @@ import test from 'node:test';
 import type { WorkspaceSnapshot } from '../lib/contracts/agent-workspace';
 import { liveMapEvents } from '../components/taste/live-map-events';
 import { DEFAULT_BRIEF, upcomingWindow } from '../lib/contracts/event-brief';
+import { brandForWebsite, websiteHost, type CompanyBrand } from '../lib/contracts/company-brand';
 
 // The app always starts from a new brief: there is no prepared demo, no example
 // plan and no fixed company content. Guest sessions and event previews stay.
@@ -53,4 +54,25 @@ test('a map pin carries the title of the plan it belongs to', () => {
   assert.equal(pin.shortTitle, 'Founders dinner', 'the cover falls back to the event title, not to example copy');
   assert.equal(pin.kind, 'host');
   assert.deepEqual(pin.coordinates, [-97.7431, 30.2672], 'placed at the brief city until a venue is chosen');
+});
+
+test('no Taste logo or Taste Labs copy is bundled with the app', () => {
+  // The Taste API host (api.tastelabs.com) is the brand look-up integration, not company content.
+  const forbidden = /taste_Logo|Taste Labs|(?<!api\.)tastelabs\.com|Design with Taste/i;
+  for (const directory of ['app', 'components', 'lib', 'cloudflare', 'public']) {
+    for (const file of sources(join(ROOT, directory))) {
+      assert.doesNotMatch(readFileSync(file, 'utf8'), forbidden, relative(ROOT, file));
+    }
+  }
+});
+
+test('a brand is shown only for the website it was read from', () => {
+  const brand = { sourceUrl: 'https://www.acme.dev/', name: 'Acme', logoUrl: 'https://acme.dev/logo.svg' } as CompanyBrand;
+  assert.equal(brandForWebsite(brand, 'acme.dev'), brand);
+  assert.equal(brandForWebsite(brand, 'https://ACME.dev/pricing'), brand);
+  assert.equal(brandForWebsite(brand, 'other.io'), null, "another company's logo never stands in");
+  assert.equal(brandForWebsite(brand, ''), null);
+  assert.equal(brandForWebsite(null, 'acme.dev'), null);
+  assert.equal(websiteHost('www.example.com'), 'example.com');
+  assert.equal(websiteHost(''), '', 'no website means a text fallback, not a default logo');
 });

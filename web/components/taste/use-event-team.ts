@@ -1,7 +1,7 @@
 'use client';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { EventActionId } from '@/lib/contracts/event-actions';
-import type { CompanyBrand } from '@/lib/contracts/company-brand';
+import { brandForWebsite, websiteHost, type CompanyBrand } from '@/lib/contracts/company-brand';
 import type { EventDraftFields, EventDraftRecord, WorkspaceSnapshot } from '@/lib/contracts/agent-workspace';
 import type { TeamBrief } from '@/lib/contracts/event-brief';
 async function api<T>(url: string, body?: unknown, method?: string): Promise<T> {
@@ -42,8 +42,9 @@ export function useEventTeam() {
   const saveBrief = useCallback(async (brief: TeamBrief) => {
     await ensure();
     const snapshot = await refresh();
-    const host = new URL(brief.website.includes('://') ? brief.website : `https://${brief.website}`).hostname.replace(/^www\./, '');
-    const matchingBrand = brand?.sourceUrl && new URL(brand.sourceUrl).hostname.replace(/^www\./, '') === host ? brand : null;
+    const host = websiteHost(brief.website);
+    if (!host) throw new Error('Enter your company website.');
+    const matchingBrand = brandForWebsite(brand, brief.website);
     await api('/api/briefs', { expectedVersion: snapshot.briefVersion, brief: { company: matchingBrand?.name || host, website: brief.website, objective: brief.goal === 'Partnerships' ? 'partnerships' : brief.goal === 'Community' ? 'feedback' : 'adoption', audience: brief.audience, topics: matchingBrand?.audience.join(', ') || brief.audience, geography: `${brief.city} first; worldwide alternatives when relevant`, from: brief.from, to: brief.to, preferences: brief.preferences, budget: brief.budget, currency: 'USD', constraints: 'Produce original event concepts, actionable sponsorship recommendations and editable event drafts. All owned dates, venues and costs are proposals. No sending, spending or public publishing.' } });
     return refresh();
   }, [ensure, refresh, brand]);

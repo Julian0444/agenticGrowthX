@@ -23,3 +23,15 @@ export interface EventDesignBrief {
   sourceUrl: string;
   createdAt: string;
 }
+
+/** A website's host without "www.", or '' when the text is not a usable address. */
+export function websiteHost(website: string): string {
+  try { return new URL(website.includes('://') ? website : `https://${website}`).hostname.replace(/^www\./, '').toLowerCase(); }
+  catch { return ''; }
+}
+
+/** The brand, only when it was read from this website: another company's identity is never shown. */
+export function brandForWebsite(brand: CompanyBrand | null, website: string): CompanyBrand | null {
+  const host = websiteHost(website);
+  return brand && host && websiteHost(brand.sourceUrl) === host ? brand : null;
+}
