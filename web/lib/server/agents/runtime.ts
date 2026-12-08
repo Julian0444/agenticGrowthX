@@ -1763,7 +1763,8 @@ export async function executeClaimedTask(claim: ClaimedTask, dependencies: Agent
       effects: [...(discoveryEffects(context, state) ?? []), ...contactEffects(context, state), ...outreachEffects(context, state, now()), ...campaignEffects(context, state, now()), ...lumaEffects(context, state, now()), ...learningEffects(context, state)],
       stageAdvance: state.stageAdvance && context.project
         ? { ...state.stageAdvance, projectId: context.project.project.id, criteria: PLAYBOOK_EXIT_CRITERIA } : undefined,
-      stageCriteria: context.project ? PLAYBOOK_EXIT_CRITERIA : undefined,
+      // Work the user started on one event from its panel reports back to them and never brings Lead in.
+      stageCriteria: context.project && !context.task.inputRefs.includes(EVENT_ACTION_REF) ? PLAYBOOK_EXIT_CRITERIA : undefined,
     };
     dependencies.repository.completeAgentTask(completion);
     return result;

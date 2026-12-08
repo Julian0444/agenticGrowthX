@@ -52,7 +52,7 @@ test('a project that enters a new stage gets a Lead task to start it, so it does
   assert.ok(readWorkspaceSnapshot(workspaceId).runs.some(item => item.id === stageRun.id && item.status === 'queued'));
 });
 
-test('a Lead decision that completes a stage gets one more Lead decision to move the project on', (t) => {
+test('a task that completes a stage gets one Lead decision to move the project on', (t) => {
   const directory = mkdtempSync(join(tmpdir(), 'stage-ready-'));
   const previousPath = process.env.EVENT_GTM_WORKSPACE_PATH;
   process.env.EVENT_GTM_WORKSPACE_PATH = join(directory, 'workspace.sqlite');
@@ -95,4 +95,16 @@ test('a Lead decision that completes a stage gets one more Lead decision to move
   assert.ok(lease && lease.assignedRole === 'lead');
   completeAgentTask({ workspaceId, taskId: lease.id, workerId: 'worker-ready', expectedBriefVersion: lease.briefVersion!, result, runStatus: 'succeeded', stageCriteria: EXIT_CRITERIA } as Parameters<typeof completeAgentTask>[0]);
   assert.equal(queuedLeads().length, 0, 'one decision per visit to the stage');
+
+  // The same holds when another role completes the stage: a finished Engage with outreach drafted brings Lead in.
+  database().prepare(`UPDATE projects SET stage = 'engage' WHERE id = ?`).run(project.id);
+  database().prepare(`INSERT INTO project_stage_transitions(id, workspace_id, project_id, from_stage, to_stage, criteria_json, created_at) VALUES('transition_test', ?, ?, 'qualify', 'engage', '{}', ?)`).run(workspaceId, project.id, new Date().toISOString());
+  createRun(workspaceId, { idempotencyKey: 'outreach', initialRole: 'partnerships', objective: 'Draft the invitations.', projectId: project.id });
+  const outreach = claimNextTask('worker-outreach');
+  assert.ok(outreach && outreach.assignedRole === 'partnerships');
+  completeAgentTask({
+    workspaceId, taskId: outreach.id, workerId: 'worker-outreach', expectedBriefVersion: outreach.briefVersion!, runStatus: 'succeeded', stageCriteria: EXIT_CRITERIA,
+    result: { outcome: result.outcome, toolCalls: { outreachDrafts: [{ subject: 'Invitation', body: 'Join us.' }] } },
+  } as Parameters<typeof completeAgentTask>[0]);
+  assert.match(queuedLeads()[0]?.objective ?? '', /Engage stage's exit criteria are now met.*move the project to Build/);
 });

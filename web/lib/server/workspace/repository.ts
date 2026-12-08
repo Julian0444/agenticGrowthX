@@ -140,8 +140,8 @@ export interface CompleteAgentTaskInput {
   /** A stage move the Lead staged; re-checked and applied in this transaction. */
   stageAdvance?: { projectId: string; toStage: string; expectedStage: string; criteria: ExitCriteriaRegistry };
   /**
-   * The exit criteria of the task's project. When a Lead decision itself completes the stage (for example by
-   * planning the owned concept), it could not also move the project, so one more Lead decision is queued.
+   * The exit criteria of the task's project. When this task leaves the stage complete with nothing queued and
+   * no move staged, one Lead decision is queued so the project does not sit in a finished stage.
    */
   stageCriteria?: ExitCriteriaRegistry;
   /**
@@ -732,7 +732,7 @@ export function completeAgentTask(input: CompleteAgentTaskInput): { task: AgentT
         }
       }
       for (const effect of input.effects ?? []) for (const event of effect() ?? []) insertEvent(input.workspaceId, event, task.runId);
-      if (task.projectId && task.assignedRole === 'lead' && input.stageCriteria && !input.stageAdvance && !waitsForUser && !(input.nextTasks?.length)) {
+      if (task.projectId && input.stageCriteria && !input.stageAdvance && !waitsForUser && !(input.nextTasks?.length)) {
         queueStageReady(input.workspaceId, task.projectId, task.id, input.stageCriteria);
       }
       if (waitsForUser) insertEvent(input.workspaceId, { runId: task.runId, opportunityId: task.opportunityId, role: task.assignedRole, kind: 'user.question', message: input.waitForUser!.question, metadata: { taskId: task.id, answered: false, options: (input.waitForUser!.options ?? []).slice(0, 4) } });
@@ -1262,9 +1262,10 @@ function queueStageStart(workspaceId: string, projectId: string, stage: string, 
 }
 
 /**
- * A Lead decision can complete a stage by itself, and a move is only accepted against saved work, so it cannot
- * move the project in that same decision. When the stage's exit criteria are met and nothing else is queued for
- * the project, queue one Lead decision to move it on: once per visit to the stage. Call inside a transaction.
+ * A task can complete a stage without anything bringing Lead back: Partnerships drafting outreach queues no
+ * review, and Lead cannot move the project in the same decision that completes the stage, because a move is only
+ * accepted against saved work. When the stage's exit criteria are met and nothing else is queued for the project,
+ * queue one Lead decision to move it on: once per visit to the stage. Call inside a transaction.
  */
 function queueStageReady(workspaceId: string, projectId: string, finishedTaskId: string, criteria: ExitCriteriaRegistry): void {
   const state = readProjectState(workspaceId, projectId);
