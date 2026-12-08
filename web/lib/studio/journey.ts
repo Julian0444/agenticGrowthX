@@ -26,6 +26,7 @@ export type NextKind =
   | 'stuck'            // the stage cannot finish on its own
   | 'advance'          // the stage is done but has not moved on
   | 'start'            // the project has not started
+  | 'promote'          // the brief passed: start the Promote stage
   | 'done';
 
 export interface NextForYou {
@@ -56,7 +57,7 @@ const STEPS: Array<Omit<JourneyStep, 'status' | 'number'>> = [
   { id: 'rank', name: 'Rank', purpose: 'Fit, price and budget, with sources' },
   { id: 'reach', name: 'Reach out', purpose: 'Drafts to organizers wait for your OK' },
   { id: 'feedback', name: 'Feedback → brief', purpose: 'Your team’s comments become one checked brief' },
-  { id: 'launch', name: 'Launch', purpose: 'Invitation and promotion follow the brief' },
+  { id: 'launch', name: 'Promote', purpose: 'Ari drafts the promotion from the brief; you approve it' },
 ];
 
 const STAGE_STEP: Record<string, JourneyStepId> = {
@@ -71,6 +72,8 @@ export function personaFor(role: string) {
 export function currentStep(project: ProjectSummary, briefPassed: boolean): JourneyStepId {
   const stage = project.stages[project.stageIndex]?.id ?? 'intake';
   const step = STAGE_STEP[stage] ?? 'brief';
+  // Promote and Learn are launch whatever happened before; Build waits for the feedback step.
+  if (stage === 'promote' || stage === 'learn') return 'launch';
   return step === 'launch' && !briefPassed ? 'feedback' : step;
 }
 
@@ -78,9 +81,12 @@ export function journeySteps(project: ProjectSummary, briefPassed: boolean): Jou
   const current = STEPS.findIndex(step => step.id === currentStep(project, briefPassed));
   return STEPS.map((step, index) => ({
     ...step, number: index + 1,
-    status: step.id === 'feedback' && briefPassed ? 'done' : index < current ? 'done' : index === current ? 'current' : 'upcoming',
+    status: step.id === 'feedback' && briefPassed ? 'done' : index < current || (step.id === 'launch' && finished(project)) ? 'done' : index === current ? 'current' : 'upcoming',
   }));
 }
+
+/** The promotion is approved: the project reached Learn or finished. */
+const finished = (project: ProjectSummary) => project.stages[project.stageIndex]?.id === 'learn' || project.project.status === 'completed';
 
 const list = (items: string[]) => items.length <= 1 ? items.join('') : `${items.slice(0, -1).join(', ')} and ${items.at(-1)}`;
 
@@ -96,7 +102,13 @@ export function nextForYou(input: JourneyInput): NextForYou {
     return { kind: 'answer', title: `${persona.name} has a question for you`, body: question.question };
   }
   if (pendingApprovals > 0) {
-    return { kind: 'approve', title: `${pendingApprovals} draft${pendingApprovals === 1 ? '' : 's'} wait for your OK`, body: 'Nothing is sent until you approve. In course mode an approved email is simulated.' };
+    return stage?.id === 'promote'
+      ? { kind: 'approve', title: `${pendingApprovals} promotion post${pendingApprovals === 1 ? '' : 's'} wait for your OK`, body: 'Nothing is posted until you approve. An approved post is copy ready to publish; in course mode nothing is posted for you.' }
+      : { kind: 'approve', title: `${pendingApprovals} draft${pendingApprovals === 1 ? '' : 's'} wait for your OK`, body: 'Nothing is sent until you approve. In course mode an approved email is simulated.' };
+  }
+  // The end of the journey stays on screen while Noa works on the Learn report.
+  if (step === 'launch' && finished(project)) {
+    return { kind: 'done', title: 'The promotion is approved', body: 'Every post Ari drafted was decided by you and the approved ones are ready to publish. In course mode nothing is posted. After the event, Noa writes the report in Learn.' };
   }
   if (active.length > 0) {
     const doing = new Map<string, string>();
@@ -112,10 +124,14 @@ export function nextForYou(input: JourneyInput): NextForYou {
   if (step === 'feedback') {
     return { kind: 'feedback', title: 'Turn your team’s feedback into one checked brief', body: 'Upload the reviewers’ comments. The Workflow agent writes the brief, the Review agent checks it, and you settle what they disagree on.' };
   }
-  if (step === 'launch') {
-    return { kind: 'done', title: 'The plan is ready for launch', body: 'Outreach is drafted and the revision brief passed review. Ask Ari to draft the invitation: it follows the brief.' };
+  if (step === 'launch' && stage?.id !== 'promote') {
+    const promote = project.stages.find(item => item.id === 'promote');
+    return { kind: 'promote', title: 'Ready to promote your sponsorship', body: 'The revision brief passed review. Ari plans the promotion of your sponsorship and drafts each post, following the brief. Every post waits for your OK.', moveTo: promote };
   }
   const unmet = project.criteria.filter(item => !item.met);
+  if (stage?.id === 'promote' && unmet.length === 0) {
+    return { kind: 'advance', title: 'The promotion is approved', body: 'You decided every post Ari drafted; the approved ones are ready to publish. Move on to Learn to close the project: after the event, Noa writes the report there.', moveTo: following };
+  }
   if (unmet.length === 0 && following) {
     return { kind: 'advance', title: `${stage?.name ?? 'This stage'} is done`, body: `Everything it needs is in place. Move on to ${following.name}.`, moveTo: following };
   }

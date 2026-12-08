@@ -161,3 +161,24 @@
 .st-reset:hover:not(:disabled) { border-color: var(--st-faint); color: var(--st-ink); }
 .st-reset.is-danger { border-color: #e7b9b8; color: var(--st-bad); }
 .st-reset-confirm { display: inline-flex; gap: 6px; align-items: center; color: var(--st-ink); }
+
+/* Sent emails, organizer replies and what June read in them */
+.st-sent { display: grid; gap: 12px; }
+.st-sent-card { border: 1px solid var(--st-line); border-radius: 12px; padding: 14px 16px; background: #fff; display: grid; gap: 10px; }
+.st-sent-card > header { display: grid; gap: 2px; }
+.st-sent-card > header span { font-size: 12px; color: var(--st-muted); }
+.st-reply { border-left: 3px solid var(--st-accent-soft); padding-left: 12px; }
+.st-reply-head { margin: 0 0 6px; font-size: 12px; color: var(--st-muted); display: flex; gap: 8px; align-items: center; }
+.st-reply blockquote { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; color: var(--st-ink); background: var(--st-soft); border-radius: 8px; padding: 10px 12px; }
+.st-tag[data-label=pricing], .st-tag[data-label=interested] { color: var(--st-ok); border-color: #bfe0cc; background: var(--st-ok-soft); }
+.st-tag[data-label=decline], .st-tag[data-label=unsubscribe] { color: var(--st-bad); border-color: #ecc9c8; background: #fbeeee; }
+.st-tag.is-stated { color: var(--st-ok); border-color: #bfe0cc; background: var(--st-ok-soft); }
+.st-terms { font-size: 13px; background: var(--st-ok-soft); border-radius: 8px; padding: 10px 12px; color: #245c3d; }
+.st-terms ul { margin: 6px 0 0; padding-left: 18px; }
+.st-terms li span { font-weight: 600; }
+.st-terms li span::after { content: ':'; }
+.st-reading { display: flex; gap: 8px; align-items: center; margin: 0; font-size: 12px; }
+.st-simulate { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 12px; color: var(--st-muted); }
+
+.st-subhead-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin: 22px 0 8px; }
+.st-subhead-row .st-subhead { margin: 0; }

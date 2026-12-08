@@ -56,5 +56,19 @@ test('an idle stage that cannot finish says why and offers to move on; a finishe
 test('before the first run, after outreach, and after a passed brief', () => {
   assert.equal(nextForYou(input({ started: false, project: project('intake') })).kind, 'start');
   assert.equal(nextForYou(input({ project: project('build') })).kind, 'feedback');
-  assert.equal(nextForYou(input({ project: project('build'), briefPassed: true })).kind, 'done');
+  const promote = nextForYou(input({ project: project('build'), briefPassed: true }));
+  assert.equal(promote.kind, 'promote');
+  assert.equal(promote.moveTo?.id, 'promote');
+});
+
+test('the Promote stage is the last step: waiting posts, a stuck campaign, then done', () => {
+  assert.equal(currentStep(project('promote'), false), 'launch', 'Promote shows even without a passed brief');
+  assert.equal(nextForYou(input({ project: project('promote'), pendingApprovals: 2 })).kind, 'approve');
+  const stuck = nextForYou(input({ project: project('promote', [{ id: 'campaign_launched', met: false, detail: 'Have Campaign Launcher plan the promotion.' }]) }));
+  assert.equal(stuck.kind, 'stuck');
+  assert.match(stuck.body, /Campaign Launcher/);
+  const done = nextForYou(input({ project: project('learn'), briefPassed: true }));
+  assert.equal(done.kind, 'done');
+  assert.equal(nextForYou(input({ project: project('learn'), briefPassed: true, active: [task('analyst')] })).kind, 'done', 'the ending stays while Noa writes the report');
+  assert.ok(journeySteps(project('learn'), true).every(step => step.status === 'done'), 'every step is done after Promote');
 });

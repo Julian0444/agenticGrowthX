@@ -168,10 +168,15 @@ test('concept_drafted needs a finished Producer task whose opportunity has a dra
   assert.equal(met('concept_drafted', state({ tasks: [{ ...producer, status: 'running' }], drafts: [draft('opp_concept')] })), false);
 });
 
-test('campaign_launched cannot pass until campaigns exist', () => {
-  const result = EXIT_CRITERIA.campaign_launched(state());
-  assert.equal(result.met, false);
-  assert.match(result.detail, /not available yet/);
+test('campaign_launched passes once a person has decided every post and approved at least one', () => {
+  const launched = (...assetStatuses: string[]) => EXIT_CRITERIA.campaign_launched(state({ campaigns: [{ id: 'c1', name: 'Promo', status: 'planning', assetStatuses }] }));
+  assert.equal(EXIT_CRITERIA.campaign_launched(state()).met, false, 'no campaign yet');
+  assert.equal(launched().met, false, 'a campaign without posts');
+  assert.equal(launched('approved', 'pending_approval').met, false, 'a post still waits');
+  assert.match(launched('approved', 'pending_approval').detail, /1 promotion post still waits/);
+  assert.equal(launched('cancelled').met, false, 'nothing approved');
+  assert.equal(launched('approved', 'cancelled').met, true);
+  assert.equal(launched('done').met, true);
 });
 
 // --- Against the real repository --------------------------------------------

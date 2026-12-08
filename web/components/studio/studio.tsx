@@ -10,11 +10,12 @@ import { TasteMap } from '@/components/taste/taste-map';
 import { useAgentActivity } from '@/components/taste/use-agent-activity';
 import { useEventTeam } from '@/components/taste/use-event-team';
 import { briefFromSaved } from '@/lib/contracts/event-brief';
+import type { ThreadView } from '@/lib/contracts/outreach';
 import { eventFacts } from '@/lib/events/event-facts';
 import { keywordMatch } from '@/lib/events/keyword-match';
 import { journeySteps, nextForYou, type JourneyStepId } from '@/lib/studio/journey';
 import { StudioOnboarding, type StudioSetup } from './studio-onboarding';
-import { Empty, FoundEvents, Outreach, RankedEvents, type RankedEvent } from './studio-steps';
+import { Empty, FoundEvents, Outreach, Promotion, RankedEvents, type RankedEvent } from './studio-steps';
 import { StudioTeam } from './studio-team';
 import '@/components/taste/taste-workspace.css';
 import '@/components/approvals/approvals.css';
@@ -26,8 +27,11 @@ import './studio.css';
 
 const START_PROJECT = 'Start this project: review the brief against the current stage, check its exit criteria, and move the project forward only when they are met. Keep unknown costs and dates unknown.';
 const SPONSOR_CONSTRAINTS = 'We sponsor existing events; we do not host our own event. Recommend sponsorships with sources. Keep unpublished prices, dates and audience sizes unknown and ask the organizer. No sending, spending or public publishing.';
-const LOOK_AGAIN = (stage: string) => `Continue the ${stage} stage for this project. Search the live web for more upcoming events that match the brief (not the local catalog, which only covers past years), then check the stage's exit criteria.`;
-const DRAFT_INVITATION = 'Draft the invitation and promotion for our sponsorship of the top-ranked event. Before writing, read the revision brief with readRevisionBrief and apply its requested changes; do not take a side on anything it lists as still open. Request approval for each asset; nothing is posted or sent.';
+const LOOK_AGAIN = (stageId: string, stage: string) => stageId === 'discover'
+  ? `Continue the ${stage} stage for this project. Search the live web for more upcoming events that match the brief (not the local catalog, which only covers past years), then check the stage's exit criteria.`
+  : stageId === 'promote'
+    ? 'Continue the Promote stage for this project: assign Campaign Launcher to promote our presence at the top planned sponsorship, following the revision brief, and request approval for each post. Nothing is posted.'
+    : `Continue the ${stage} stage for this project: do the work its unmet exit criteria need, then check them again.`;
 
 export function Studio() {
   const team = useEventTeam(false);
@@ -41,6 +45,7 @@ export function Studio() {
   const [viewing, setViewing] = useState<JourneyStepId | null>(null);
   const [selectedId, setSelectedId] = useState<string>();
   const [briefPassed, setBriefPassed] = useState(false);
+  const [threads, setThreads] = useState<ThreadView[]>([]);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
 
@@ -52,18 +57,27 @@ export function Studio() {
     return () => clearInterval(timer);
   }, [team.workspace, working, refresh]);
 
-  // Whether a revision brief passed review decides if the feedback step is done.
+  // Whether a revision brief passed review decides if the feedback step is done;
+  // email threads show organizer replies and what June read in them.
+  const [threadTick, setThreadTick] = useState(0);
   useEffect(() => {
     if (!projectId) return;
     let cancelled = false;
-    const load = () => fetch(`/api/projects/${encodeURIComponent(projectId)}/workflow`, { cache: 'no-store' })
-      .then(response => response.ok ? response.json() as Promise<{ briefs: Array<{ outputStatus: string }> }> : null)
-      .then(body => { if (!cancelled && body) setBriefPassed(body.briefs.some(item => item.outputStatus === 'PASSED')); })
-      .catch(() => undefined);
-    void load();
-    const timer = setInterval(load, 8000);
+    const base = `/api/projects/${encodeURIComponent(projectId)}`;
+    const load = () => {
+      void fetch(`${base}/workflow`, { cache: 'no-store' })
+        .then(response => response.ok ? response.json() as Promise<{ briefs: Array<{ outputStatus: string }> }> : null)
+        .then(body => { if (!cancelled && body) setBriefPassed(body.briefs.some(item => item.outputStatus === 'PASSED')); })
+        .catch(() => undefined);
+      void fetch(`${base}/threads`, { cache: 'no-store' })
+        .then(response => response.ok ? response.json() as Promise<{ threads: ThreadView[] }> : null)
+        .then(body => { if (!cancelled && body) setThreads(body.threads); })
+        .catch(() => undefined);
+    };
+    load();
+    const timer = setInterval(load, working ? 3000 : 8000);
     return () => { cancelled = true; clearInterval(timer); };
-  }, [projectId]);
+  }, [projectId, working, threadTick]);
 
   useEffect(() => { if (!notice) return; const timer = setTimeout(() => setNotice(''), 4000); return () => clearTimeout(timer); }, [notice]);
 
@@ -73,9 +87,11 @@ export function Studio() {
     const context = { topics: brief?.topics, audience: brief?.audience, goals: project ? [project.project.goal] : [], geography: brief?.geography, from: brief?.from, to: brief?.to };
     return (team.workspace?.opportunities ?? []).filter(item => item.action !== 'host').map(opportunity => {
       const facts = eventFacts(opportunity, discovered);
-      return { opportunity, facts, match: keywordMatch(facts, context) };
+      // A price the organizer stated in a reply, as June recorded it.
+      const stated = threads.filter(thread => thread.opportunityId === opportunity.id).flatMap(thread => thread.terms).map(term => `${term.field}: ${term.value}`);
+      return { opportunity, facts, match: keywordMatch(facts, context), stated };
     });
-  }, [team.workspace, brief, project]);
+  }, [team.workspace, brief, project, threads]);
   const city = brief ? briefFromSaved(brief).city : 'San Francisco';
   const mapEvents = useMemo(() => liveMapEvents(team.workspace, city).filter(item => item.kind !== 'host'), [team.workspace, city]);
 
@@ -85,6 +101,15 @@ export function Studio() {
     catch (caught) { setError(caught instanceof Error ? caught.message : 'That did not work. Try again.'); }
     finally { setBusyLocal(false); }
   }, [projects, refresh]);
+
+  async function simulateReply(approvalId: string, kind: string) {
+    const response = await fetch('/api/demo/reply', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ approvalId, kind }) });
+    const body = await response.json().catch(() => ({})) as { error?: string; queued?: boolean };
+    if (!response.ok) throw new Error(body.error ?? 'The reply could not be simulated.');
+    setNotice(body.queued ? 'The organizer replied. June is reading it.' : 'The organizer replied.');
+    setThreadTick(tick => tick + 1);
+    await Promise.all([projects.refresh(), refresh(), approvals.refresh()]).catch(() => undefined);
+  }
 
   async function setUp(setup: StudioSetup) {
     setBusyLocal(true); setError('');
@@ -104,9 +129,12 @@ export function Studio() {
   const started = team.workspace.runs.some(run => run.projectId === project.project.id);
   const projectApprovals = approvals.approvals.filter(item => !item.projectId || item.projectId === project.project.id);
   const pending = projectApprovals.filter(item => item.status === 'pending').length;
+  const pendingPosts = projectApprovals.filter(item => item.status === 'pending' && item.kind !== 'send_email').length;
+  const stageId = project.stages[project.stageIndex]?.id ?? '';
   const active = activity.active.filter(item => !item.projectId || item.projectId === project.project.id);
   const steps = journeySteps(project, briefPassed);
-  const current = steps.find(step => step.status === 'current') ?? steps[0];
+  // Once every step is done, the last one (Promote) is the one to show.
+  const current = steps.find(step => step.status === 'current') ?? (steps.every(step => step.status === 'done') ? steps[steps.length - 1] : steps[0]);
   const shown = steps.find(step => step.id === (viewing ?? current.id)) ?? current;
   const next = nextForYou({ project, active, questions: activity.questions, pendingApprovals: pending, briefPassed, started });
   const runIds = new Set(team.workspace.runs.filter(run => run.projectId === project.project.id).map(run => run.id));
@@ -145,11 +173,11 @@ export function Studio() {
           {next.kind === 'answer' && <AgentQuestions questions={activity.questions} onAnswered={() => { void projects.refresh(); void refresh(); }} />}
           <div className="st-actions">
             {next.kind === 'start' && <button className="st-primary" disabled={busy} onClick={() => void act(() => team.askTeam(START_PROJECT, undefined, project.project.id), 'The team started.')}>Start the team</button>}
-            {next.kind === 'approve' && shown.id !== 'reach' && <button className="st-primary" onClick={() => setViewing('reach')}>Review the drafts</button>}
+            {next.kind === 'approve' && shown.id !== (pendingPosts ? 'launch' : 'reach') && <button className="st-primary" onClick={() => setViewing(pendingPosts ? 'launch' : 'reach')}>Review the drafts</button>}
             {next.kind === 'feedback' && shown.id !== 'feedback' && <button className="st-primary" onClick={() => setViewing('feedback')}>Open feedback</button>}
-            {next.kind === 'stuck' && <button className="st-primary" disabled={busy} onClick={() => void act(() => team.askTeam(LOOK_AGAIN(stageName), undefined, project.project.id), 'The team is looking again.')}>Ask the team to look again</button>}
+            {next.kind === 'stuck' && <button className="st-primary" disabled={busy} onClick={() => void act(() => team.askTeam(LOOK_AGAIN(stageId, stageName), undefined, project.project.id), 'The team is looking again.')}>Ask the team to look again</button>}
             {(next.kind === 'stuck' || next.kind === 'advance') && next.moveTo && <button className={next.kind === 'advance' ? 'st-primary' : 'st-secondary'} disabled={busy} onClick={() => void act(() => projects.control(project.project.id, 'move', next.moveTo!.id), `Moved on to ${next.moveTo!.name}.`)}>Move on to {next.moveTo.name}</button>}
-            {next.kind === 'done' && <button className="st-primary" disabled={busy} onClick={() => void act(() => team.askTeam(DRAFT_INVITATION, undefined, project.project.id), 'Ari is drafting the invitation.')}>Ask Ari to draft the invitation</button>}
+            {next.kind === 'promote' && next.moveTo && <button className="st-primary" disabled={busy} onClick={() => void act(async () => { await projects.control(project.project.id, 'move', next.moveTo!.id); setViewing(null); }, 'Promote started: Noa is handing it to Ari.')}>Start the promotion</button>}
           </div>
           {next.kind === 'working' && <span className="st-dots" aria-hidden="true"><i /><i /><i /></span>}
         </section>
@@ -172,11 +200,11 @@ export function Studio() {
           {(shown.id === 'find' || shown.id === 'rank') && <div className="st-map"><TasteMap events={mapEvents} selectedId={selectedId} onSelect={id => setSelectedId(id)} city={city} /></div>}
           {shown.id === 'find' && <FoundEvents ranked={ranked} discovered={team.workspace.discoveredEvents ?? []} selectedId={selectedId} onSelect={id => setSelectedId(id === selectedId ? undefined : id)} working={working} />}
           {shown.id === 'rank' && <RankedEvents ranked={ranked} selectedId={selectedId} onSelect={id => setSelectedId(id === selectedId ? undefined : id)} working={working} budget={budget} />}
-          {shown.id === 'reach' && <Outreach approvals={projectApprovals} courseMode={approvals.courseMode} working={working} onDecide={approvals.decide} onRevise={approvals.revise} />}
+          {shown.id === 'reach' && <Outreach approvals={projectApprovals} threads={threads} courseMode={approvals.courseMode} working={working} onDecide={approvals.decide} onRevise={approvals.revise} onSimulateReply={simulateReply} />}
           {shown.id === 'feedback' && <MaterialsPanel projectId={project.project.id} />}
-          {shown.id === 'launch' && (briefPassed
-            ? <div className="st-launch"><p>The revision brief passed review. When Ari and June draft the invitation and promotion, they read it first: they apply its changes and leave anything still open undecided.</p><p className="st-muted">Their drafts arrive under Reach out for your approval. In course mode nothing is posted or sent.</p></div>
-            : <Empty working={false} text="Launch opens after the feedback step: the invitation follows the checked revision brief." />)}
+          {shown.id === 'launch' && (stageId === 'promote' || stageId === 'learn' || project.project.status === 'completed'
+            ? <Promotion approvals={projectApprovals} working={working} onDecide={approvals.decide} onRevise={approvals.revise} />
+            : <Empty working={false} text={briefPassed ? 'The revision brief passed review. Start the promotion from the card above: Ari plans it and drafts each post, following the brief.' : 'Promotion opens after the feedback step: Ari’s posts follow the checked revision brief.'} />)}
         </section>
       </main>
 
