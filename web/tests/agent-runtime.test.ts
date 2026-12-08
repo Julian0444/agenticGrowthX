@@ -550,3 +550,9 @@ test('Anthropic client adds workspace header and redacts credentials from provid
   assert.equal(observedHeaders?.get('anthropic-workspace-id'), 'wrkspc_test');
   assert.equal(observedHeaders?.get('x-api-key'), 'secret-value');
 });
+
+test('no role is offered the research tool that only served the removed example plan', () => {
+  for (const role of ['lead', 'scout', 'web_scout', 'qualifier', 'prospector', 'partnerships', 'producer', 'campaign', 'analyst'] as const) {
+    assert.ok(!getRoleDefinition(role).tools.some(item => item.name === 'readEventResearch'), role);
+  }
+});

@@ -808,10 +808,6 @@ async function toolHandler(
       return { staged: true, opportunityCreateIndex, proposed: true };
     }
     case 'readBrand': return context.store.readCompanyBrand(context.workspaceId);
-    case 'readEventResearch': {
-      checkOpportunity(context, args.opportunityId);
-      return { note: 'No curated research attached. Use the catalog and its sources.' };
-    }
     case 'saveBrandAnalysis': {
       const brand = context.store.readCompanyBrand(context.workspaceId);
       if (!brand) throw new Error('Company identity is still being read. Use the user brief and try again when the brand is available.');
