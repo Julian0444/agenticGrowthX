@@ -1052,7 +1052,10 @@ async function toolHandler(
       const fit = state.fitScores.get(opportunity.id);
       if (!fit) throw new Error('Score this opportunity with scoreFit or compareOpportunities first.');
       const rationale = String(args.rationale ?? '').trim();
-      if (/\bROI\b|return on investment|guarantee|will generate|expected (?:revenue|pipeline|leads)/i.test(rationale)) throw new Error('Fit is a relative ranking, not ROI or a forecast. Rewrite the reasons without predicting results.');
+      // Saying what fit is not ("not ROI", "no guarantee") is fine; only a prediction is refused.
+      const claims = rationale.replace(/\b(?:not|no|never|isn't|is not|without)\s+(?:an?\s+)?(?:ROI|return on investment|guarantee\w*|forecast\w*|prediction\w*)\b/gi, '');
+      const predicted = claims.match(/\bROI\b|return on investment|guarantee[sd]?\b|will generate|expected (?:revenue|pipeline|leads)/i);
+      if (predicted) throw new Error(`Fit is a relative ranking, not ROI or a forecast. Rewrite the reasons without "${predicted[0]}": say what is known, not what will happen.`);
       const stateValue = args.state as WorkspaceOpportunity['state'];
       if (stateValue === 'planned' && fit.score < 60) throw new Error(`A fit of ${fit.score} is below 60; keep this opportunity needs_review.`);
       const existing = state.qualifications.findIndex(item => item.id === opportunity.id);
@@ -1308,6 +1311,23 @@ async function toolHandler(
   }
 }
 
+/** Fit a final result to its limits (trim long text, fill missing labels), so one slip does not fail the whole task. */
+function fitFinalLengths(value: unknown): unknown {
+  if (!object(value)) return value;
+  const cut = (text: unknown, max: number) => typeof text === 'string' && text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text;
+  const list = (items: unknown, count: number, max: number) => Array.isArray(items) ? items.slice(0, count).map(item => cut(item, max)) : items;
+  // A missing label is filled with the most cautious value instead of failing the task and losing its work.
+  const actions = ['research', 'verify', 'ask_organizer', 'produce', 'replan', 'wait', 'none'];
+  return {
+    ...value,
+    summary: cut(value.summary, 1_200),
+    findings: list(value.findings ?? [], 10, 500),
+    blockers: list(value.blockers ?? [], 8, 400),
+    confidence: ['low', 'medium', 'high'].includes(String(value.confidence)) ? value.confidence : 'low',
+    nextRecommendedAction: actions.includes(String(value.nextRecommendedAction)) ? value.nextRecommendedAction : 'none',
+  };
+}
+
 function validateFinalResult(value: unknown): FinalResult {
   if (!object(value) || !string(value.summary, 1_200) || value.summary.trim().length < 5
     || !Array.isArray(value.findings) || value.findings.length > 10 || value.findings.some(item => !string(item, 500))
@@ -1334,6 +1354,8 @@ function anthropicStrictSchema(schema: Record<string, unknown>): Record<string, 
   const result: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(schema)) {
     if (unsupported.has(key)) continue;
+    // Strict mode accepts minItems of 0 or 1 only; a larger minimum is still checked locally.
+    if (key === 'minItems' && typeof value === 'number' && value > 1) continue;
     if (Array.isArray(value)) result[key] = value.map(item => object(item) ? anthropicStrictSchema(item) : item);
     else if (object(value)) result[key] = anthropicStrictSchema(value);
     else result[key] = value;
@@ -1375,6 +1397,7 @@ async function runModel(
   const apiTools = client.model.startsWith('brainbase/') ? definition.tools : definition.tools.map(item => ({ ...item, input_schema: anthropicStrictSchema(item.input_schema) }));
   let totalCalls = 0;
   let finalResultRepairs = 0;
+  let finishReminders = 0;
   const maxCalls = Math.min(MAX_TOOL_CALLS, definition.maxToolCalls);
   /** One role tool call: schema check, then the handler, which only writes to staged state. */
   async function runCall(name: string, input: unknown): Promise<{ content: string; isError: boolean }> {
@@ -1407,11 +1430,11 @@ async function runModel(
         return { ...outcome, content: outcome.content + note };
       },
       finish: input => {
-        const invalid = finalSchema ? validateSchema(finalSchema, input) : 'missing schema';
+        const invalid = finalSchema ? validateSchema(finalSchema, fitFinalLengths(input)) : 'missing schema';
         return invalid ? `Invalid final result: ${invalid}. Call completeTask again. Use plain strings for every findings and blockers item; do not return objects or nested data.` : null;
       },
     });
-    return validateFinalResult(driven.final);
+    return validateFinalResult(fitFinalLengths(driven.final));
   }
 
   for (let round = 0; round < MAX_MODEL_ROUNDS; round++) {
@@ -1419,6 +1442,7 @@ async function runModel(
     const toolUses = response.content.filter((block): block is Extract<AnthropicContentBlock, { type: 'tool_use' }> => block.type === 'tool_use');
     const finalBlock = toolUses.find(block => block.name === 'completeTask');
     if (finalBlock && toolUses.length === 1) {
+      finalBlock.input = fitFinalLengths(finalBlock.input) as typeof finalBlock.input;
       const finalSchema = finalizerSpec(definition.tools)?.input_schema;
       const invalid = finalSchema ? validateSchema(finalSchema, finalBlock.input) : 'missing schema';
       if (invalid) {
@@ -1432,6 +1456,13 @@ async function runModel(
         continue;
       }
       return validateFinalResult(finalBlock.input);
+    }
+    // An agent that stops talking without filing its result gets reminded (twice at most), so its work is not lost.
+    if (!toolUses.length && finishReminders < 2) {
+      finishReminders += 1;
+      if (response.content.length) messages.push({ role: 'assistant', content: response.content });
+      messages.push({ role: 'user', content: 'You stopped without calling completeTask, so nothing you did is saved yet. Call completeTask now with your summary and findings.' });
+      continue;
     }
     if (!toolUses.length || response.stop_reason !== 'tool_use') {
       throw new Error('The model ended without calling completeTask; no agent result was persisted.');
