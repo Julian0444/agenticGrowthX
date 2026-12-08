@@ -6,7 +6,8 @@ import test from 'node:test';
 import { closeDatabase, database } from '@growthx/storage';
 import type { ResearchBrief } from '../lib/contracts/event-gtm';
 import type { FeedbackComment } from '../lib/contracts/materials';
-import type { AgentModelClient, AnthropicMessage, AnthropicResponse, AnthropicTool } from '../lib/server/agents/model-client';
+import { AgentModelConfigurationError, type AgentModelClient, type AnthropicMessage, type AnthropicResponse, type AnthropicTool } from '../lib/server/agents/model-client';
+import { configuredProviders, defaultModelClient, providerStatus } from '../lib/server/agents/model-providers';
 import { schemaProblem } from '../lib/server/course/agent-loop';
 import { sourceMentionsAmount } from '../lib/server/course/checks';
 import { raiseConflictTool, type StagedConflict } from '../lib/server/course/agents';
@@ -102,6 +103,68 @@ test('tool inputs are schema-checked, including nullable fields', () => {
   assert.match(String(schemaProblem({ type: 'object', properties: {}, required: ['x'], additionalProperties: false }, {})), /input\.x is required/);
   assert.ok(sourceMentionsAmount('Booths are $8,000.', 8000));
   assert.ok(!sourceMentionsAmount('Booths are $8,000.', 5000));
+});
+
+const directAnthropic = {
+  AGENT_MODEL_PROVIDER: 'anthropic',
+  ANTHROPIC_API_KEY: 'test-anthropic-key',
+  ANTHROPIC_MODEL: 'claude-test-model',
+  ANTHROPIC_WORKSPACE_ID: 'wrkspc_test',
+  OPENROUTER_API_KEY: 'test-openrouter-key',
+  OPENROUTER_MODEL: 'test/other-model',
+  CLAUDE_SDK_MODEL: 'test-sdk-model',
+  BRAINBASE_API_KEY: 'test-brainbase-key',
+};
+
+test('explicit Anthropic has no fallback and reports which required configuration is missing', () => {
+  assert.deepEqual(configuredProviders(directAnthropic), ['anthropic']);
+  assert.deepEqual(providerStatus(directAnthropic), { provider: 'anthropic', configured: true });
+  for (const field of ['ANTHROPIC_API_KEY', 'ANTHROPIC_MODEL', 'ANTHROPIC_WORKSPACE_ID']) {
+    for (const value of [undefined, '  ']) {
+      const incomplete = { ...directAnthropic, [field]: value };
+      assert.deepEqual(configuredProviders(incomplete), ['anthropic']);
+      assert.deepEqual(providerStatus(incomplete), { provider: 'anthropic', configured: false });
+      assert.throws(() => defaultModelClient(incomplete), (error: unknown) =>
+        error instanceof AgentModelConfigurationError && error.message.includes(field));
+    }
+  }
+});
+
+test('the worker-selected Anthropic client completes a Materials analysis through the Messages API', async (t) => {
+  const { workspaceId, projectId } = setup(t);
+  const requests: Request[] = [];
+  t.mock.method(globalThis, 'fetch', async (url: RequestInfo | URL, init?: RequestInit) => {
+    requests.push(new Request(url, init));
+    return Response.json(toolCall('finishAnalysis', { summary: 'Feedback history checked.' }));
+  });
+  const client = defaultModelClient(directAnthropic);
+  const run = enqueueRun(workspaceId, projectId, { kind: 'analyze', configuration: 'full' });
+  const result = await processRun(workspaceId, run.id, { client });
+  assert.equal(result.status, 'done', result.detail ?? '');
+  assert.equal(requests.length, 1);
+  const [request] = requests;
+  assert.equal(request.url, 'https://api.anthropic.com/v1/messages');
+  assert.equal(request.method, 'POST');
+  assert.equal(request.headers.get('x-api-key'), directAnthropic.ANTHROPIC_API_KEY);
+  assert.equal(request.headers.get('anthropic-workspace-id'), directAnthropic.ANTHROPIC_WORKSPACE_ID);
+  const body = await request.json() as { model: string; tools: AnthropicTool[]; messages: AnthropicMessage[] };
+  assert.equal(body.model, directAnthropic.ANTHROPIC_MODEL);
+  assert.ok(body.tools.some(item => item.name === 'finishAnalysis'));
+  assert.match(String(body.messages[0].content), /Merge the duplicate comments from Slack and email/);
+});
+
+test('a rejected Anthropic key fails the Materials run without contacting another provider', async (t) => {
+  const { workspaceId, projectId } = setup(t);
+  const urls: string[] = [];
+  t.mock.method(globalThis, 'fetch', async (url: RequestInfo | URL) => {
+    urls.push(String(url));
+    return Response.json({ error: { message: 'Invalid API key.' } }, { status: 401 });
+  });
+  const run = enqueueRun(workspaceId, projectId, { kind: 'analyze', configuration: 'full' });
+  const result = await processRun(workspaceId, run.id, { client: defaultModelClient(directAnthropic) });
+  assert.equal(result.status, 'failed');
+  assert.match(result.detail ?? '', /Anthropic API 401/);
+  assert.deepEqual(urls, ['https://api.anthropic.com/v1/messages']);
 });
 
 test('full flow with the stub model: analysis, human approval and enablement, consolidation and review', async (t) => {

@@ -4,6 +4,7 @@ import { OpenRouterModelClient } from './openrouter-client';
 
 // Which agent model provider runs a task. AGENT_MODEL_PROVIDER:
 //   claude-agent-sdk  the Claude Agent SDK (Claude Code login, or an API key)
+//   anthropic         the Anthropic Messages API for both project and course agents
 //   openrouter        OpenRouter
 //   auto              the Claude Agent SDK first, then OpenRouter (and the direct
 //                     Anthropic API, when configured) if it fails at the provider level
@@ -21,8 +22,7 @@ const anthropicReady = (env: Env) => Boolean(env.ANTHROPIC_API_KEY?.trim() && en
 /** The providers to try, in order. Empty means none of these is selected. */
 export function configuredProviders(env: Env = process.env): ProviderName[] {
   const provider = env.AGENT_MODEL_PROVIDER?.trim();
-  if (provider === 'claude-agent-sdk') return ['claude-agent-sdk'];
-  if (provider === 'openrouter') return ['openrouter'];
+  if (provider === 'anthropic' || provider === 'claude-agent-sdk' || provider === 'openrouter') return [provider];
   if (provider === 'auto') return ['claude-agent-sdk', ...(openRouterReady(env) ? ['openrouter' as const] : []), ...(anthropicReady(env) ? ['anthropic' as const] : [])];
   if (!provider && env.OPENROUTER_API_KEY?.trim()) return ['openrouter'];
   return [];
@@ -33,6 +33,7 @@ export function providerStatus(env: Env = process.env): { provider: 'auto' | Pro
   const names = configuredProviders(env);
   if (!names.length) return null;
   if (env.AGENT_MODEL_PROVIDER?.trim() === 'auto') return { provider: 'auto', configured: true };
+  if (names[0] === 'anthropic') return { provider: 'anthropic', configured: anthropicReady(env) };
   return { provider: names[0], configured: names[0] === 'openrouter' ? openRouterReady(env) : true };
 }
 
@@ -55,7 +56,11 @@ export function isModelChain(client: unknown): client is ModelChain {
 function build(name: ProviderName, env: Env): AgentModelClient {
   if (name === 'claude-agent-sdk') return new ClaudeAgentSdkClient({ env });
   if (name === 'openrouter') return new OpenRouterModelClient({ apiKey: env.OPENROUTER_API_KEY, model: env.OPENROUTER_MODEL, maxTokens: Number(env.OPENROUTER_MAX_TOKENS) || undefined });
-  return new AnthropicModelClient({ apiKey: env.ANTHROPIC_API_KEY, model: env.ANTHROPIC_MODEL, workspaceId: env.ANTHROPIC_WORKSPACE_ID });
+  return new AnthropicModelClient({
+    apiKey: env.ANTHROPIC_API_KEY ?? '',
+    model: env.ANTHROPIC_MODEL ?? '',
+    workspaceId: env.ANTHROPIC_WORKSPACE_ID ?? '',
+  });
 }
 
 /** The default client for a task: one provider, a fallback chain, or the direct Anthropic API. */

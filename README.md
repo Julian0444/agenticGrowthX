@@ -42,10 +42,18 @@ gunzip -k event-gtm-2026-09-28/scale-expansion-20260928/dataset.sqlite.gz
 
 cd web
 pnpm install --frozen-lockfile
-cp .env.example .env.local   # then add your own keys
+cp -n .env.example .env.local   # keep any existing local credentials
 pnpm dev                     # app on http://localhost:3010
 pnpm worker                  # agent worker, in a second terminal
 ```
+
+To use Claude directly for the local project agents and the Materials workflow, set
+`AGENT_MODEL_PROVIDER=anthropic` in `web/.env.local`. Set `ANTHROPIC_API_KEY`,
+`ANTHROPIC_MODEL` (for example, `claude-haiku-4-5`), and `ANTHROPIC_WORKSPACE_ID`
+from the ID column in [Claude Console](https://platform.claude.com/settings/workspaces).
+Restart the worker after changing these values. The worker calls Anthropic with
+the server's key even when OpenRouter credentials are also present. Keep the key
+on the machine running the worker and out of Git.
 
 To deploy to Cloudflare, set `BRAINBASE_API_KEY`, `TASTE_API_KEY` and `SESSION_SECRET` as Wrangler secrets, then run `pnpm deploy` from `web/`.
 
