@@ -1215,6 +1215,12 @@ export function applyTrigger(workspaceId: string, input: FireTriggerInput, keys:
     return { duplicate: false, trigger: insertTrigger('ignored', `The project is ${project.status}, so no work was started.`, null, null), task: null };
   }
 
+  // Approving several posts in a row wakes the Lead once: a Lead task already queued reads the latest decisions when it starts.
+  if (project && input.kind === 'approval_decided') {
+    const waiting = row<{ id: string }>(db().prepare(`SELECT t.id FROM tasks t JOIN runs r ON r.id = t.run_id
+      WHERE t.workspace_id = ? AND r.project_id = ? AND t.assigned_role = 'lead' AND t.status = 'queued' LIMIT 1`).get(workspaceId, project.id));
+    if (waiting) return { duplicate: false, trigger: insertTrigger('ignored', 'Noa is already queued to pick up the latest decisions.', null, waiting.id), task: null };
+  }
   const brief = row<{ version: number }>(db().prepare('SELECT version FROM brief_versions WHERE workspace_id = ? ORDER BY version DESC LIMIT 1').get(workspaceId));
   if (!brief) throw new WorkspaceVersionConflict('Save a brief before the team can respond to this.');
   let role: WorkspaceAgentRole = input.role ?? 'lead';
