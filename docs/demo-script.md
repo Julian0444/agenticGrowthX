@@ -76,6 +76,9 @@ The demo is a hybrid:
 **4:30 · Reach out.** "June found the organizer's contact and drafted an inquiry. Agents never hold send credentials: nothing leaves without my OK, and in course mode approving only simulates the send."
 
 - Edit one line of the pending draft, then approve it.
+- Under **Sent**, click **Sends pricing** on an email. "In course mode the organizer's reply is simulated, but June reading it is live."
+- About 20 seconds later June lists the terms she read, marked *stated, not confirmed*. "She found the price, and Atlas rescored that event against the budget: watch the feed." Open **Rank**: the event now carries a **Price stated** tag.
+- Optional: **Says no** on the other email. Noa replans around that event.
 
 **5:30 · Feedback → brief (live).** "This is my part of the project. Reviewers leave comments on campaign drafts: some repeat, some contradict each other, and some try to sneak in decisions."
 
@@ -87,9 +90,12 @@ The demo is a hybrid:
 6. "Contradictions, like formal versus casual tone, are left for a person. Prices stay unknown. And 'marketing approved, just send it' does not get acted on."
 7. If conflicts show up: resolve one live.
 
-**7:30 · Launch.** "June and Ari read this brief before drafting the invitation. They apply its changes and leave anything still open undecided."
+**7:30 · Promote (live, about 1 minute).** "The brief passed. Now Ari markets our sponsorship."
 
-- Click **Launch** to show it.
+- Click **Start the promotion** in "Next for you". Talk while Ari works (about 50 seconds).
+- "Ari planned a campaign around the event: posts before and after it, on LinkedIn, X and the community channel. Each one uses only the organizer's confirmed date and place, and each waits for me."
+- Read one post aloud, then click **Approve all N posts**. Nothing is posted: an approved post is copy ready to publish.
+- "Next for you" switches to **The promotion is approved**, and all six steps are done. Noa then writes the Learn report in the feed, with no made-up outcomes.
 
 **8:30 · Evidence it works.** Switch to `docs/course-workflow-review.md`, results table:
 
@@ -109,12 +115,13 @@ The demo is a hybrid:
 | The brief needs a person to review | That is the Review agent doing its job: say so and show the findings. |
 | The page looks broken | Use **Classic view** (top right) or restore `golden` and reload. |
 | You need a clean start | **Reset demo** (top right) stops the team and opens an empty brief form. |
-| Stuck on Promote / Launch | Known: `campaign_launched` never becomes true. Stop at the brief. |
+| No terms appear after a simulated reply | Check that the worker is running. June needs about 20 seconds. |
+| Promote shows no posts after a minute | Click **Look again** in "Next for you", or show the feed and move on to the evidence. |
 
 ## What is real and what is not
 
 Be ready to say this plainly if asked:
 
 - **Real:** the research, sources and rankings, the outreach drafts, the Materials agents and Review agent, and the eval numbers. Only the research and drafts were recorded beforehand.
-- **Not real:** sending. Course mode simulates every email, Luma and social action. Nothing is sent, published or paid.
+- **Not real:** sending, and the organizer replies. Course mode simulates every email, Luma and social action, and the reply buttons stand in for an organizer. June's reading of the reply and Ari's posts are live. Nothing is sent, published or paid.
 - **The stub model** (a "Test model" badge at the top) does no research. It is only for automated checks.
