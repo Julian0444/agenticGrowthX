@@ -28,7 +28,7 @@ Open items that need the user's accounts or decisions, not code:
 - provider payload shapes are only partly verified
 - the legal review of outreach is pending
 - the Cloudflare worker has no real email or Luma routes, and no OpenRouter
-- the campaign_launched exit criterion is never met (`pnpm demo learn` jumps to Learn)
+- the campaign_launched exit criterion is met once every promotion post is decided (fixed 2026-12-08); `pnpm demo learn` still jumps to Learn
 - opportunities are not linked to projects
 - the brief accepts past date ranges without warning
 
