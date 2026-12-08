@@ -3,7 +3,6 @@
 **Paste your company's website. A team of agents finds the right rooms, plans the right gatherings and turns event opportunities into action.**
 
 - Live: <https://growthx-event-team.mpulitano1701.workers.dev/>
-- Prepared demo: <https://growthx-event-team.mpulitano1701.workers.dev/demo>
 
 Built at the Startup Speedrun Hackathon (September 28, 2026) for the **Autonomous Organizations** track.
 
@@ -13,16 +12,23 @@ Startups spend real money on events, but most of those choices come from stale d
 
 GrowthX hands that job to a team of agents:
 
-1. **You paste your website.** The Taste Labs Brand API reads your logo, imagery, palette, typography and audience.
-2. **You give a short brief:** a goal, who you want in the room and a budget.
-3. **The team gets to work on its own.** Four agents coordinate through persisted tasks:
-   - **Noa (Lead)** decides the next move and proposes an original event you could host.
-   - **Ari (Producer)** designs that event, writes the invitation and builds a private landing page in your brand.
-   - **Atlas (Scout)** searches an evidence-backed catalog of upcoming events and can only save an opportunity it has inspected.
-   - **June (Partnerships)** drafts sponsorship inquiries and interprets organizer replies so the Lead can replan.
-4. **You watch, steer and approve.** Every draft is editable, and every claim links to its source.
+1. **You paste your website.** When a Taste API key is configured, the Taste Brand API reads your logo, imagery, palette, typography and audience. Without one, the team works from your brief.
+2. **You give a short brief:** a goal, who you want in the room, a city, dates and a budget.
+3. **The team gets to work on its own.** Nine agent roles coordinate through persisted tasks. In the app you meet them as four people:
 
-Nothing irreversible happens without a human. The agents never send email, buy a sponsorship or publish a registration.
+   | In the app | Roles | What they do |
+   |---|---|---|
+   | **Noa** | Lead, Analyst | Lead delegates the work and asks to advance a project's stage. Analyst writes the post-event report and proposes preferences to remember. |
+   | **Atlas** | Scout, Web Scout, Qualifier | Scout searches the research catalog and can only save an opportunity it has inspected. Web Scout searches the live web and records each field with its source. Qualifier computes a fit score and gives its reasons. |
+   | **June** | Prospector, Partnerships | Prospector finds sourced contacts. Partnerships drafts outreach and interprets organizer replies so the Lead can replan. |
+   | **Ari** | Producer, Campaign | Producer designs an event and writes its editable draft. Campaign plans the promotion and writes its posts. |
+
+   A project moves through seven stages: Intake, Discover, Qualify, Engage, Build, Promote and Learn. The Lead asks to advance; code checks each stage's exit criteria before it does.
+4. **You watch, steer and approve.** Every draft is editable, every claim links to its source, and every email, post or event page waits in an approvals inbox.
+
+Two more agents run the course workflow in **Materials**. **Workflow** finds steps the team repeats in its feedback history and, once a person approves and enables that instruction, consolidates the feedback on an invitation draft into a revision brief. **Review** checks the brief after checks in code have run. Only a person resolves a disagreement between comments. See [Workflow and Review agents](docs/course-workflow-review.md).
+
+Nothing irreversible happens without a human. The agents never send email, buy a sponsorship or publish a registration: they can only ask for approval. In course mode, which is on by default, approved actions are simulated and nothing is delivered.
 
 ## Repository
 
@@ -60,6 +66,7 @@ To deploy to Cloudflare, set `BRAINBASE_API_KEY`, `TASTE_API_KEY` and `SESSION_S
 ## Learn more
 
 - [Product definition](docs/product-definition.md) (Spanish) and the original [hackathon brief](HACKATHON_BUILD_BRIEF.md)
+- [Workflow and Review agents](docs/course-workflow-review.md) and the [architecture guide](docs/GrowthX-architecture-EN.md)
 - [Cloudflare, Brainbase and Taste deployment](docs/cloudflare-brainbase.md)
 - [Research catalog](event-gtm-2026-09-28/README.md)
 
