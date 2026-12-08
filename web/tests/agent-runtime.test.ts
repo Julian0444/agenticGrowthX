@@ -10,7 +10,7 @@ import { getEventDetail, searchEvents } from '../lib/server/dataset-repository';
 import { AgentModelConfigurationError, AgentModelRequestError, AnthropicModelClient, type AnthropicMessage, type AnthropicResponse } from '../lib/server/agents/model-client';
 import { getRoleDefinition } from '../lib/server/agents/roles';
 import type { AgentRuntimeRepository } from '../lib/server/agents/runtime';
-import { PREPARED_DEMO_OVER_BUDGET, overBudgetSponsorshipScenario, type OverBudgetSponsorshipScenario } from '../lib/server/agents/fixtures/demo-scenarios';
+import { overBudgetSponsorshipScenario, type OverBudgetSponsorshipScenario } from '../lib/server/agents/fixtures/sponsorship-scenarios';
 import { closeDatabase } from '@growthx/storage';
 import {
   claimNextTask,
@@ -364,10 +364,10 @@ async function assertOverBudgetReplan(scenario: OverBudgetSponsorshipScenario) {
 }
 
 test('Lead uses an interpreted over-budget reply to plan provisionally and schedule Producer, not Partnerships again', async () => {
-  await assertOverBudgetReplan(PREPARED_DEMO_OVER_BUDGET);
+  await assertOverBudgetReplan(overBudgetSponsorshipScenario({ sponsorshipOffer: 5000, budget: 2000 }));
 });
 
-test('the over-budget replan is not tied to the demo amounts ($8k offer vs $3k budget)', async () => {
+test('the over-budget replan is not tied to one set of amounts ($8k offer vs $3k budget)', async () => {
   const scenario = overBudgetSponsorshipScenario({ sponsorshipOffer: 8000, budget: 3000 });
   assert.match(scenario.provisionalRationale, /\$8,000 sponsorship exceeds the \$3,000 budget/);
   await assertOverBudgetReplan(scenario);

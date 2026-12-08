@@ -1,6 +1,5 @@
-// Scenario data for the prepared demo and tests. Role prompts must stay
-// scenario-free; put concrete amounts and replies here instead.
-// Keep this module dependency-free: the client-side demo console imports it.
+// Scenario data for tests. Role prompts must stay scenario-free; put concrete
+// amounts and replies here instead.
 
 export interface OverBudgetSponsorshipScenario {
   messageId: string;
@@ -9,7 +8,7 @@ export interface OverBudgetSponsorshipScenario {
   budget: number;
   /** The organizer's simulated reply. */
   replyMessage: string;
-  /** Short quote shown in the demo console. */
+  /** Short quote of the reply. */
   replyQuote: string;
   /** How Partnerships summarizes the reply. */
   replySummary: string;
@@ -34,7 +33,7 @@ export function overBudgetSponsorshipScenario(input: {
   const offer = money(input.sponsorshipOffer, currency);
   const budget = money(input.budget, currency);
   return {
-    messageId: input.messageId ?? `demo-organizer-sponsor-${input.sponsorshipOffer}-v1`,
+    messageId: input.messageId ?? `organizer-sponsor-${input.sponsorshipOffer}-v1`,
     currency,
     sponsorshipOffer: input.sponsorshipOffer,
     budget: input.budget,
@@ -46,10 +45,3 @@ export function overBudgetSponsorshipScenario(input: {
     provisionalRationale: `Provisional: the ${offer} sponsorship exceeds the ${budget} budget; workshop price remains unknown.`,
   };
 }
-
-/** The scenario the prepared demo plays: a USD 5,000 sponsorship against a USD 2,000 budget. */
-export const PREPARED_DEMO_OVER_BUDGET = overBudgetSponsorshipScenario({
-  sponsorshipOffer: 5000,
-  budget: 2000,
-  messageId: 'demo-organizer-sponsor-5000-v1',
-});
