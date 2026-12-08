@@ -1,3 +1,6 @@
 - [Milestone workflow](growthx-milestone-workflow.md) — run milestones back to back without approval stops; stacked local branch + one commit each; final per-milestone summary with undone/challenges
 - [Demo login unverified](demo-login-unverified.md) — Cloudflare demo email login is ungated by user choice; flag before real clients/M3.5
 - [Pipeline status](pipeline-status.md) — M0.1–M5.2 done + live-test fixes on m5.3-openrouter; all pushed as GrowthX-Ayeman; open items need real accounts
+- [Prefer simple git on teammate branch](prefer-simple-git-on-teammate-branch.md) — pull teammate branch, branch off it; explain their code first
+- [GrowthX course proposal](growthx-course-proposal.md) — proposal PDF is the graded scope; course site + deadlines
+- [GrowthX status and next steps](growthx-next-steps-2026-12-03.md) — PR #3 merged; Dec 8 demo decisions

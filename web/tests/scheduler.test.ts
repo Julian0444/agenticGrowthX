@@ -60,12 +60,15 @@ function setup(t: { after: (fn: () => void) => void }) {
   return workspaceId;
 }
 
+const PROJECT_CREATED_AT = '2026-11-01T00:00:00.000Z';
+
 function project(workspaceId: string, stage = 'discover', playbookId = 'sponsor-v2'): Project {
   const created = createProject(workspaceId, { playbookId, goal: 'Sponsor 3 AI infra events in SF in Q1', budget: { amount: 15000, currency: 'USD' } });
-  database().prepare('UPDATE projects SET stage = ? WHERE id = ?').run(stage, created.id);
+  // Pin the creation time: a project's first sweep is due from it, and the real clock would make that depend on the day the tests run.
+  database().prepare('UPDATE projects SET stage = ?, created_at = ? WHERE id = ?').run(stage, PROJECT_CREATED_AT, created.id);
   // Project creation may queue Lead work; keep the queue empty so each test sees only what it caused.
   database().prepare(`UPDATE tasks SET status = 'cancelled' WHERE workspace_id = ? AND status = 'queued'`).run(workspaceId);
-  return { ...created, stage };
+  return { ...created, stage, createdAt: PROJECT_CREATED_AT };
 }
 
 /** Record the official page as first seen at the given time. */

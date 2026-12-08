@@ -21,6 +21,16 @@ Notes for continuing the Claude Code session that built the multi-agent pipeline
 - **Verification:** at the last full run, typecheck, lint (0 errors), 205 Node tests, `build` and `build:cloudflare` all passed.
 - **Live check:** the first live web sweep for a sponsor project in San Francisco, January–July 2027, staged three events: AI Engineer World's Fair 2027, AGNTCon + MCPCon North America, and Design Futures Assembly 2027.
 
+## Update, Dec 8, 2026 (`josh/dev`)
+
+The guided studio is now the home page, and the journey runs end to end on the live model: brief → events → ranking → outreach → organizer reply → feedback brief → Promote → Learn. To review it, read [`docs/demo-build-review.md`](../demo-build-review.md). To present it, use [`docs/demo-script.md`](../demo-script.md).
+
+**What changes in this README:**
+- The agents can also run on the direct Anthropic API. Set `ANTHROPIC_API_KEY`, `ANTHROPIC_WORKSPACE_ID` and `ANTHROPIC_MODEL`, and leave `AGENT_MODEL_PROVIDER` and `OPENROUTER_API_KEY` unset.
+- `campaign_launched` is now met once a person has decided every promotion post, so projects reach Learn on its own.
+- `pnpm demo snapshot save|restore|list <name>` saves and restores a known-good workspace.
+- **Reset demo** (top right of the studio) starts an empty workspace.
+
 ## Set up on a new device
 
 1. Get the code:
@@ -74,6 +84,7 @@ corepack pnpm demo schedules                # run everything due: sweeps, freshn
 corepack pnpm demo reply pricing            # simulate a reply to the last sent email (also: interested, decline, out_of_office, unsubscribe)
 corepack pnpm demo metrics <projectId>      # add labelled demo numbers
 corepack pnpm demo learn <projectId>        # move to Learn and queue the Analyst
+corepack pnpm demo snapshot save <name>     # save the workspace (also: restore <name>, list)
 ```
 
 ## Open items
@@ -83,7 +94,7 @@ corepack pnpm demo learn <projectId>        # move to Learn and queue the Analys
 - **HubSpot:** meeting metrics need a private app token.
 - **Cloudflare:** the worker has no real email or Luma routes, and no OpenRouter.
 - **Stages:**
-  - No project reaches Learn on its own, because the `campaign_launched` exit criterion is never met. Use `pnpm demo learn` instead.
+  - Fixed Dec 8: projects reach Learn on their own once every promotion post is decided. `pnpm demo learn` still works as a shortcut.
   - Opportunities are not linked to the project that produced them.
 - **Brief:** it accepts a date range that has already passed, with no warning.
 - **Demo login:** the Cloudflare demo login is unverified and ungated. The user chose to leave it that way; flag it before real clients use the site.

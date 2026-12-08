@@ -55,6 +55,31 @@ export function MaterialsPanel({ projectId }: { projectId: string }) {
     catch (caught) { setError(caught instanceof Error ? caught.message : 'The request failed.'); return false; }
   }, [load]);
 
+  // Autopilot: once there is feedback, the Workflow agent looks for the repeated
+  // step, and once an instruction is approved it writes (and rewrites) the brief,
+  // without a click. It stops wherever a person must decide: approving the
+  // instruction, settling conflicts, a failed run, or too little history.
+  const [auto, setAuto] = useState(true);
+  const fired = useRef(new Set<string>());
+  useEffect(() => {
+    if (!auto || !materials || !workflow) return;
+    const step = nextStep(materials, workflow);
+    if (step.mode !== 'action' || step.failure) return;
+    const action = step.action;
+    const body = action.kind === 'analyze' && !step.title.startsWith('Not enough history') ? { kind: 'analyze' }
+      : action.kind === 'write_brief' ? { kind: 'consolidate', instructionVersionId: action.instructionId } : null;
+    if (!body) return;
+    const settled = materials.conflicts.filter(item => item.status !== 'open').length + materials.decisions.filter(item => item.status !== 'open').length;
+    const key = `${step.title}:${materials.comments.length}:${workflow.patterns.length}:${workflow.briefs.length}:${settled}`;
+    if (fired.current.has(key)) return;
+    // A short pause lets a second upload land before the agent starts.
+    const timer = setTimeout(() => {
+      fired.current.add(key);
+      void run(() => send(`${workflowBase}/runs`, postJson(body)), body.kind === 'analyze' ? 'The Workflow agent started on its own.' : 'The Workflow agent is writing the brief on its own.');
+    }, 2500);
+    return () => clearTimeout(timer);
+  }, [auto, materials, workflow, run, workflowBase]);
+
   const byRound = useMemo(() => {
     const groups = new Map<string, FeedbackComment[]>();
     for (const comment of materials?.comments ?? []) {
@@ -81,6 +106,7 @@ export function MaterialsPanel({ projectId }: { projectId: string }) {
     <div className="tg-materials-heading">
       <div className="tg-materials-title"><h2>Feedback to revision brief.</h2>{hasAnything && !confirmReset && <button type="button" className="tg-materials-reset" onClick={() => setConfirmReset(true)}>Start over</button>}</div>
       <p>The Workflow agent turns reviewers’ comments into one list of changes, the Review agent checks it, and you decide anything they disagree on.{workflow.courseMode ? ' Course mode is on: nothing is sent.' : ''}</p>
+      <label className="tg-materials-auto"><input type="checkbox" checked={auto} onChange={event => setAuto(event.target.checked)} /> Agents start on their own; they stop where you need to decide</label>
     </div>
 
     {confirmReset && <div className="tg-materials-confirm" role="alertdialog" aria-label="Start over">

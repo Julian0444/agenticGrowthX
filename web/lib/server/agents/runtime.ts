@@ -28,7 +28,7 @@ import { changedFields, linkProjectEvent, notifyEventChanges } from '../discover
 import { contactsFromEnrichment, contactsFromPage, rankContactCandidates, type ContactCandidate } from '../outreach/prospecting';
 import { enrichmentProviderFromEnv, type EnrichmentProvider } from '../outreach/enrichment-client';
 import { insertContact, insertOutboundDraft, insertThread, isSuppressed, listContacts, readContact, readThread, sendingAccount, SuppressedRecipient } from '../outreach/store';
-import { insertTerm, listTerms, readLabel, saveLabel, suppressAndWithdraw } from '../outreach/inbox';
+import { insertTerm, listTerms, readLabel, saveLabel, statedCostsForOpportunity, suppressAndWithdraw, threadOpportunityId, updateOpportunityFit } from '../outreach/inbox';
 import { classifyReply, statedInReply, type ReplyLabel } from '../outreach/replies';
 import { insertApprovalRequest } from '../approvals/store';
 import { buildCalendar, CAMPAIGN_CHANNELS, confirmedFacts, copyProblems, type CalendarSlot, type CampaignChannel, type ConfirmedFacts } from '../campaigns/facts';
@@ -260,6 +260,8 @@ function fitForOpportunity(context: ClaimedAgentTask, opportunity: WorkspaceOppo
       event.costs = [...event.costs, ...sponsorTierCosts(listClaims(context.workspaceId, 'discovered_event', found.id))];
     }
   }
+  // A price the organizer stated in a reply is a known cost too (stated, not confirmed).
+  event.costs = [...event.costs, ...statedCostsForOpportunity(context.workspaceId, opportunity.id)];
   return scoreFit({ event, brief: context.brief, budget: context.project?.project.budget ?? null });
 }
 
@@ -317,7 +319,7 @@ function outboundDraft(context: ClaimedAgentTask, messageId: string): { to: stri
   return record;
 }
 
-function inboundReply(context: ClaimedAgentTask, messageId: string): { id: string; threadId: string; subject: string; body: string; fromAddress: string | null } {
+function inboundReply(context: ClaimedAgentTask, messageId: string): { id: string; threadId: string; subject: string; body: string; fromAddress: string | null; simulated: boolean } {
   const record = workspaceRepository.readInboundMessage(context.workspaceId, messageId);
   if (!record) throw new Error('That is not a reply received in this workspace.');
   return record;
@@ -442,6 +444,26 @@ function lumaEffects(context: ClaimedAgentTask, state: StagedState, stagedAt: Da
   });
 }
 
+/** After a reply states a price, update the fit of the event its thread is about. */
+function rescoreAfterStatedPrice(context: ClaimedAgentTask, state: StagedState) {
+  const threadIds = [...new Set(state.terms.map(term => term.threadId))];
+  const events: Array<{ role: 'partnerships'; kind: string; opportunityId: string; message: string; metadata: Record<string, unknown> }> = [];
+  for (const threadId of threadIds) {
+    const opportunityId = threadOpportunityId(context.workspaceId, threadId);
+    const opportunity = opportunityId ? context.opportunities.find(item => item.id === opportunityId) : undefined;
+    if (!opportunity || !statedCostsForOpportunity(context.workspaceId, opportunity.id).length) continue;
+    const fit = fitForOpportunity(context, opportunity);
+    updateOpportunityFit(context.workspaceId, opportunity.id, fit.score);
+    const cost = fit.cost.status === 'within_budget' ? 'within your budget' : fit.cost.status === 'over_budget' ? 'over your budget' : 'not comparable with your budget';
+    events.push({
+      role: 'partnerships', kind: 'qualification.rescored', opportunityId: opportunity.id,
+      message: `${opportunity.title}: the organizer stated ${fit.cost.amount !== null ? `${fit.cost.amount.toLocaleString('en-US')} ${fit.cost.currency ?? ''}`.trim() : 'a price'}, ${cost}. Fit ${opportunity.fit ?? 'unscored'} → ${fit.score}. Stated in a reply, not confirmed.`,
+      metadata: { before: opportunity.fit, after: fit.score, cost: fit.cost },
+    });
+  }
+  return events;
+}
+
 /** Commit staged outreach: drafts with approval requests, labels, suppressions and stated terms. */
 function outreachEffects(context: ClaimedAgentTask, state: StagedState, stagedAt: Date): NonNullable<CompleteAgentTaskInput['effects']> {
   const projectId = context.project?.project.id ?? null;
@@ -456,6 +478,8 @@ function outreachEffects(context: ClaimedAgentTask, state: StagedState, stagedAt
     const saved = insertTerm(context.workspaceId, term);
     return saved ? [{ role: 'partnerships' as const, kind: 'outreach.term_stated', opportunityId: null, message: `A reply states ${saved.field}: ${saved.value}. It is stated, not confirmed.`, metadata: { threadId: saved.threadId, messageId: saved.messageId, field: saved.field, value: saved.value } }] : [];
   });
+  // A stated price changes what is known about cost: rescore that event straight away and say what changed.
+  if (state.terms.length) effects.push(() => rescoreAfterStatedPrice(context, state));
   const request = (input: { messageId: string; to: string; subject: string; body: string; scheduledFor: string | null; opportunityId: string | null; summary: string }) => insertApprovalRequest(context.workspaceId, {
     kind: 'send_email', payload: { messageId: input.messageId, to: input.to, subject: input.subject, body: input.body }, summary: input.summary,
     recipient: input.to, channel: 'email', account: sendingAccount(), requestedBy: 'partnerships', projectId, opportunityId: input.opportunityId, taskId: context.task.id,
@@ -1052,7 +1076,10 @@ async function toolHandler(
       const fit = state.fitScores.get(opportunity.id);
       if (!fit) throw new Error('Score this opportunity with scoreFit or compareOpportunities first.');
       const rationale = String(args.rationale ?? '').trim();
-      if (/\bROI\b|return on investment|guarantee|will generate|expected (?:revenue|pipeline|leads)/i.test(rationale)) throw new Error('Fit is a relative ranking, not ROI or a forecast. Rewrite the reasons without predicting results.');
+      // Saying what fit is not ("not ROI", "no guarantee") is fine; only a prediction is refused.
+      const claims = rationale.replace(/\b(?:not|no|never|isn't|is not|without)\s+(?:an?\s+)?(?:ROI|return on investment|guarantee\w*|forecast\w*|prediction\w*)\b/gi, '');
+      const predicted = claims.match(/\bROI\b|return on investment|guarantee[sd]?\b|will generate|expected (?:revenue|pipeline|leads)/i);
+      if (predicted) throw new Error(`Fit is a relative ranking, not ROI or a forecast. Rewrite the reasons without "${predicted[0]}": say what is known, not what will happen.`);
       const stateValue = args.state as WorkspaceOpportunity['state'];
       if (stateValue === 'planned' && fit.score < 60) throw new Error(`A fit of ${fit.score} is below 60; keep this opportunity needs_review.`);
       const existing = state.qualifications.findIndex(item => item.id === opportunity.id);
@@ -1286,10 +1313,12 @@ async function toolHandler(
     case 'saveReplySummary': {
       const messageId = String(args.messageId ?? '');
       const source = context.events.find(event => /inbound|reply/i.test(event.kind) && String(event.metadata.messageId ?? event.id) === messageId);
-      if (!source) throw new Error('The message ID does not refer to an inbound reply in this run.');
-      const isSimulated = source.metadata.simulated === true;
+      // A reply on an email thread is a stored inbound message rather than a timeline event.
+      const threaded = source ? null : workspaceRepository.readInboundMessage(context.workspaceId, messageId);
+      if (!source && !threaded) throw new Error('The message ID does not refer to an inbound reply in this run.');
+      const isSimulated = source ? source.metadata.simulated === true : threaded!.simulated;
       if (args.simulated !== isSimulated) throw new Error('The simulated flag must match the persisted inbound message.');
-      const summary = { ...args, originalEventId: source.id, simulated: isSimulated };
+      const summary = { ...args, originalEventId: source?.id ?? `message:${messageId}`, simulated: isSimulated };
       state.replySummaries.push(summary);
       return { staged: true, summary };
     }
@@ -1306,6 +1335,23 @@ async function toolHandler(
     }
     default: throw new Error('This tool is not available to this role.');
   }
+}
+
+/** Fit a final result to its limits (trim long text, fill missing labels), so one slip does not fail the whole task. */
+function fitFinalLengths(value: unknown): unknown {
+  if (!object(value)) return value;
+  const cut = (text: unknown, max: number) => typeof text === 'string' && text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text;
+  const list = (items: unknown, count: number, max: number) => Array.isArray(items) ? items.slice(0, count).map(item => cut(item, max)) : items;
+  // A missing label is filled with the most cautious value instead of failing the task and losing its work.
+  const actions = ['research', 'verify', 'ask_organizer', 'produce', 'replan', 'wait', 'none'];
+  return {
+    ...value,
+    summary: cut(value.summary, 1_200),
+    findings: list(value.findings ?? [], 10, 500),
+    blockers: list(value.blockers ?? [], 8, 400),
+    confidence: ['low', 'medium', 'high'].includes(String(value.confidence)) ? value.confidence : 'low',
+    nextRecommendedAction: actions.includes(String(value.nextRecommendedAction)) ? value.nextRecommendedAction : 'none',
+  };
 }
 
 function validateFinalResult(value: unknown): FinalResult {
@@ -1334,6 +1380,8 @@ function anthropicStrictSchema(schema: Record<string, unknown>): Record<string, 
   const result: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(schema)) {
     if (unsupported.has(key)) continue;
+    // Strict mode accepts minItems of 0 or 1 only; a larger minimum is still checked locally.
+    if (key === 'minItems' && typeof value === 'number' && value > 1) continue;
     if (Array.isArray(value)) result[key] = value.map(item => object(item) ? anthropicStrictSchema(item) : item);
     else if (object(value)) result[key] = anthropicStrictSchema(value);
     else result[key] = value;
@@ -1375,6 +1423,7 @@ async function runModel(
   const apiTools = client.model.startsWith('brainbase/') ? definition.tools : definition.tools.map(item => ({ ...item, input_schema: anthropicStrictSchema(item.input_schema) }));
   let totalCalls = 0;
   let finalResultRepairs = 0;
+  let finishReminders = 0;
   const maxCalls = Math.min(MAX_TOOL_CALLS, definition.maxToolCalls);
   /** One role tool call: schema check, then the handler, which only writes to staged state. */
   async function runCall(name: string, input: unknown): Promise<{ content: string; isError: boolean }> {
@@ -1407,11 +1456,11 @@ async function runModel(
         return { ...outcome, content: outcome.content + note };
       },
       finish: input => {
-        const invalid = finalSchema ? validateSchema(finalSchema, input) : 'missing schema';
+        const invalid = finalSchema ? validateSchema(finalSchema, fitFinalLengths(input)) : 'missing schema';
         return invalid ? `Invalid final result: ${invalid}. Call completeTask again. Use plain strings for every findings and blockers item; do not return objects or nested data.` : null;
       },
     });
-    return validateFinalResult(driven.final);
+    return validateFinalResult(fitFinalLengths(driven.final));
   }
 
   for (let round = 0; round < MAX_MODEL_ROUNDS; round++) {
@@ -1419,6 +1468,7 @@ async function runModel(
     const toolUses = response.content.filter((block): block is Extract<AnthropicContentBlock, { type: 'tool_use' }> => block.type === 'tool_use');
     const finalBlock = toolUses.find(block => block.name === 'completeTask');
     if (finalBlock && toolUses.length === 1) {
+      finalBlock.input = fitFinalLengths(finalBlock.input) as typeof finalBlock.input;
       const finalSchema = finalizerSpec(definition.tools)?.input_schema;
       const invalid = finalSchema ? validateSchema(finalSchema, finalBlock.input) : 'missing schema';
       if (invalid) {
@@ -1432,6 +1482,20 @@ async function runModel(
         continue;
       }
       return validateFinalResult(finalBlock.input);
+    }
+    // An agent that stops talking without filing its result gets reminded (twice at most), so its work is not lost.
+    // An answer cut off at the output limit is dropped (its tool call is incomplete) and asked for again, shorter.
+    const cutOff = response.stop_reason === 'max_tokens';
+    if ((!toolUses.length || cutOff) && finishReminders < 2) {
+      finishReminders += 1;
+      if (cutOff) {
+        messages.push({ role: 'assistant', content: [{ type: 'text', text: '(My previous answer was cut off at the length limit.)' }] });
+        messages.push({ role: 'user', content: 'Your answer was too long and was cut off, so it was not saved. Continue with shorter tool inputs, and finish with completeTask.' });
+      } else {
+        if (response.content.length) messages.push({ role: 'assistant', content: response.content });
+        messages.push({ role: 'user', content: 'You stopped without calling completeTask, so nothing you did is saved yet. Call completeTask now with your summary and findings.' });
+      }
+      continue;
     }
     if (!toolUses.length || response.stop_reason !== 'tool_use') {
       throw new Error('The model ended without calling completeTask; no agent result was persisted.');

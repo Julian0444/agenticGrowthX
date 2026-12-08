@@ -105,3 +105,23 @@ export interface SuppressionEntry {
   source: string | null;
   createdAt: string;
 }
+
+/** One email thread as the studio shows it: what was sent, what came back, and what the agents read in it. */
+export interface ThreadView {
+  id: string;
+  opportunityId: string | null;
+  organization: string | null;
+  address: string;
+  messages: Array<{
+    id: string;
+    direction: MessageDirection;
+    status: MessageStatus;
+    subject: string;
+    /** Inbound bodies are untrusted data, shown as text only. */
+    body: string;
+    simulated: boolean;
+    at: string;
+    label: string | null;
+  }>;
+  terms: Array<{ field: string; value: string; status: string }>;
+}

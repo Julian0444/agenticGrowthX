@@ -491,9 +491,9 @@ export function readOutboundForApproval(workspaceId: string, messageId: string):
 }
 
 /** A reply received in this workspace. */
-export function readInboundMessage(workspaceId: string, messageId: string): { id: string; threadId: string; subject: string; body: string; fromAddress: string | null } | null {
+export function readInboundMessage(workspaceId: string, messageId: string): { id: string; threadId: string; subject: string; body: string; fromAddress: string | null; simulated: boolean } | null {
   const record = row<Record<string, unknown>>(db().prepare(`SELECT * FROM messages WHERE id = ? AND workspace_id = ? AND direction = 'inbound'`).get(messageId, workspaceId));
-  return record ? { id: String(record.id), threadId: String(record.thread_id), subject: String(record.subject), body: String(record.body), fromAddress: record.from_address == null ? null : String(record.from_address) } : null;
+  return record ? { id: String(record.id), threadId: String(record.thread_id), subject: String(record.subject), body: String(record.body), fromAddress: record.from_address == null ? null : String(record.from_address), simulated: Number(record.simulated) === 1 } : null;
 }
 
 const MAX_DISCOVERED_IN_SNAPSHOT = 100;
@@ -675,7 +675,8 @@ export function completeAgentTask(input: CompleteAgentTaskInput): { task: AgentT
     if (resultJson.length > 64_000) throw new TypeError('Task result is too large.');
     const resultRefs = input.resultRefs ?? [];
     if (resultRefs.length > 40 || resultRefs.some((ref) => typeof ref !== 'string' || ref.length > 500)) throw new TypeError('Task result references are invalid.');
-    if ((input.events?.length ?? 0) > 20 || (input.nextTasks?.length ?? 0) > 20) throw new TypeError('A task may create at most 20 timeline events or follow-up tasks.');
+    // Web Scout logs each search, page and event it finds, so a full pass can pass 20 entries; follow-up tasks stay capped at 20.
+    if ((input.events?.length ?? 0) > 120 || (input.nextTasks?.length ?? 0) > 20) throw new TypeError('A task may create at most 120 timeline events and 20 follow-up tasks.');
     if (input.waitForUser) assertText(input.waitForUser.question, 'question', 600);
     // A stale result never waits on the user: its question is about an outdated brief.
     const waitsForUser = Boolean(input.waitForUser) && !stale;
@@ -1084,6 +1085,10 @@ export function readProjectState(workspaceId: string, projectId: string): Projec
   return {
     project, playbook, stageEnteredAt: entered?.created_at ?? project.createdAt,
     brief: briefRecord ? parseJson(briefRecord.data_json, null as ResearchBrief | null) : null, runs, tasks, opportunities, drafts,
+    campaigns: rows<Record<string, unknown>>(db().prepare('SELECT id, name, status FROM campaigns WHERE workspace_id = ? AND project_id = ? ORDER BY created_at').all(workspaceId, projectId)).map(campaign => ({
+      id: String(campaign.id), name: String(campaign.name), status: String(campaign.status),
+      assetStatuses: rows<{ status: string }>(db().prepare('SELECT status FROM campaign_assets WHERE campaign_id = ? ORDER BY created_at').all(String(campaign.id))).map(asset => String(asset.status)),
+    })),
   };
 }
 
@@ -1210,12 +1215,19 @@ export function applyTrigger(workspaceId: string, input: FireTriggerInput, keys:
     return { duplicate: false, trigger: insertTrigger('ignored', `The project is ${project.status}, so no work was started.`, null, null), task: null };
   }
 
+  // Approving several posts in a row wakes the Lead once: a Lead task already queued reads the latest decisions when it starts.
+  if (project && input.kind === 'approval_decided') {
+    const waiting = row<{ id: string }>(db().prepare(`SELECT t.id FROM tasks t JOIN runs r ON r.id = t.run_id
+      WHERE t.workspace_id = ? AND r.project_id = ? AND t.assigned_role = 'lead' AND t.status = 'queued' LIMIT 1`).get(workspaceId, project.id));
+    if (waiting) return { duplicate: false, trigger: insertTrigger('ignored', 'Noa is already queued to pick up the latest decisions.', null, waiting.id), task: null };
+  }
   const brief = row<{ version: number }>(db().prepare('SELECT version FROM brief_versions WHERE workspace_id = ? ORDER BY version DESC LIMIT 1').get(workspaceId));
   if (!brief) throw new WorkspaceVersionConflict('Save a brief before the team can respond to this.');
   let role: WorkspaceAgentRole = input.role ?? 'lead';
   if (project) {
     const stage = readPlaybook(project.playbookId).stages.find(item => item.id === project.stage);
-    if (!stage?.allowedRoles.includes(role)) role = 'lead';
+    // An organizer's reply is always read by Partnerships, whatever stage the project is in: it may state a price.
+    if (!stage?.allowedRoles.includes(role) && !(input.kind === 'inbound_email' && role === 'partnerships')) role = 'lead';
   }
   if (input.kind === 'user_message' && project) answerWaitingTasks(workspaceId, project.id, triggerId, timestamp);
 
@@ -1274,6 +1286,23 @@ function cancelProjectWork(workspaceId: string, projectId: string): number {
     WHERE workspace_id = ? AND project_id = ? AND status IN ('queued', 'running', 'waiting_input', 'waiting_approval')`).run(timestamp, workspaceId, projectId).changes);
   db().prepare(`UPDATE runs SET status = 'cancelled', updated_at = ? WHERE workspace_id = ? AND project_id = ? AND status IN ('queued', 'running', 'waiting_input')`).run(timestamp, workspaceId, projectId);
   return cancelled;
+}
+
+/**
+ * Demo reset: stop everything this workspace has going (pause its projects, which
+ * also stops scheduled sweeps, and cancel unfinished work) so nothing keeps
+ * spending model calls after the browser starts over with a new workspace.
+ */
+export function stopWorkspaceWork(workspaceId: string): { pausedProjects: number; cancelledTasks: number } {
+  requireWorkspace(workspaceId);
+  return withTransaction(() => {
+    const timestamp = now();
+    const pausedProjects = Number(db().prepare(`UPDATE projects SET status = 'paused', updated_at = ? WHERE workspace_id = ? AND status = 'active'`).run(timestamp, workspaceId).changes);
+    const cancelledTasks = Number(db().prepare(`UPDATE tasks SET status = 'cancelled', lease_owner = NULL, lease_until = NULL, updated_at = ?
+      WHERE workspace_id = ? AND status IN ('queued', 'running', 'waiting_input', 'waiting_approval')`).run(timestamp, workspaceId).changes);
+    db().prepare(`UPDATE runs SET status = 'cancelled', updated_at = ? WHERE workspace_id = ? AND status IN ('queued', 'running', 'waiting_input')`).run(timestamp, workspaceId);
+    return { pausedProjects, cancelledTasks };
+  });
 }
 
 export interface ProjectControlResult { project: Project; cancelledTasks: number; runId: string | null }

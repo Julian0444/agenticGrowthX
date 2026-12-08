@@ -16,7 +16,7 @@
     "eval": "node --env-file-if-exists=.env.local --import tsx scripts/run-eval.ts",
     "eval:label": "node --import tsx scripts/label-briefs.ts",
     "eval:labels": "node --import tsx scripts/score-labels.ts",
-    "test:browser": "node tests/browser-projects.mjs && node tests/browser-discovered.mjs && node tests/browser-approvals.mjs && node tests/browser-materials.mjs && node tests/browser-workflow.mjs",
+    "test:browser": "node tests/browser-studio.mjs && node tests/browser-projects.mjs && node tests/browser-discovered.mjs && node tests/browser-approvals.mjs && node tests/browser-materials.mjs && node tests/browser-workflow.mjs",
     "test:browser:legacy": "node tests/browser-smoke.mjs",
     "lint": "eslint .",
     "build:cloudflare": "node scripts/copy-maplibre-worker.mjs && node --import tsx scripts/export-cloudflare-catalog.ts && vite build --config cloudflare/vite.config.ts",

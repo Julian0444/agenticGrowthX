@@ -59,10 +59,14 @@ function tokens(text: string): string[] {
 export function icpOverlap(brief: Pick<ResearchBrief, 'topics' | 'audience'> | null, event: Pick<FitEvent, 'title' | 'topics' | 'category'>): number | null {
   const wanted = tokens(`${brief?.topics ?? ''} ${brief?.audience ?? ''}`);
   if (!wanted.length) return null;
-  const have = new Set(tokens([event.title, ...event.topics, event.category ?? ''].join(' ')));
-  if (!have.size) return null;
+  const have = tokens([event.title, ...event.topics, event.category ?? ''].join(' '));
+  if (!have.length) return null;
+  // A word counts when it matches exactly or is part of a longer one ("platform" in "PlatformCon").
+  const matches = (word: string) => have.some(term => term === word || (word.length >= 4 && term.length > word.length && term.includes(word)));
   // Topic terms matter more than audience words, but both count; reaching half the terms is a strong match.
-  const hits = wanted.filter(word => have.has(word)).length;
+  const hits = wanted.filter(matches).length;
+  // A bare title is short: no match there means unknown, not a mismatch, and each match is strong evidence.
+  if (!event.topics.length && !event.category) return hits ? clamp01(0.5 + hits * 0.25) : null;
   return clamp01(hits / Math.max(1, Math.ceil(wanted.length / 2)));
 }
 
@@ -70,6 +74,7 @@ const COUNTRY_ALIASES: Record<string, string> = {
   us: 'us', usa: 'us', 'united states': 'us', 'united states of america': 'us', america: 'us',
   uk: 'gb', gb: 'gb', 'united kingdom': 'gb', 'great britain': 'gb', england: 'gb',
 };
+const BAY_AREA = new Set(['san francisco', 'oakland', 'berkeley', 'san jose', 'santa clara', 'palo alto', 'mountain view', 'sunnyvale', 'menlo park', 'redwood city', 'south san francisco', 'san mateo', 'cupertino', 'emeryville', 'fremont', 'burlingame']);
 const US_HINTS = /\b(ca|ny|tx|wa|ma|il|co|fl|ga|or|california|new york|texas|bay area|sf|nyc)\b/;
 
 function place(value: string | null | undefined): string {
@@ -89,6 +94,8 @@ export function geographyMatch(geography: string | null | undefined, event: Pick
   if (!city && !country) return null;
   const parts = wanted.split(/[,;/|]| or /).map(part => part.trim()).filter(Boolean);
   if (city && parts.some(part => part.includes(city) || (part.length > 3 && city.includes(part)))) return 1;
+  // "San Francisco and nearby cities" or "Bay Area": another Bay Area city is close, not elsewhere.
+  if (city && BAY_AREA.has(city) && /bay area|nearby/.test(wanted) && parts.some(part => BAY_AREA.has(part.replace(/ and nearby.*$/, '')) || part.includes('bay area'))) return 0.8;
   const wantedCountries = new Set(parts.map(part => COUNTRY_ALIASES[part] ?? (US_HINTS.test(part) ? 'us' : part)));
   const eventCountry = COUNTRY_ALIASES[country] ?? country;
   if (eventCountry && wantedCountries.has(eventCountry)) return 0.6;

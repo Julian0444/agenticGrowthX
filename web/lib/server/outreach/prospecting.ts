@@ -8,7 +8,9 @@ import type { EnrichedContact } from './enrichment-client';
 // a source URL.
 
 /** Local parts that are shared inboxes for this kind of outreach, best first. */
-const ROLE_LOCALS = ['sponsors', 'sponsor', 'sponsorship', 'sponsorships', 'partnerships', 'partners', 'partner', 'exhibit', 'exhibitors', 'events', 'event', 'hello', 'info', 'contact', 'team', 'marketing', 'press', 'media'];
+const ROLE_LOCALS = ['sponsors', 'sponsor', 'sponsorship', 'sponsorships', 'partnerships', 'partners', 'partner', 'exhibit', 'exhibitors', 'events', 'event', 'hello', 'info', 'contact', 'team', 'marketing', 'press', 'media',
+  // Other shared inboxes organizers publish; listed after the sponsorship ones so those still rank first.
+  'sales', 'organizers', 'organizer', 'organisers', 'secretary', 'office', 'inquiries', 'enquiries', 'inquiry', 'community', 'support', 'help', 'hi', 'admin', 'general', 'business', 'bizdev', 'bd', 'conference', 'speakers', 'registration', 'contactus', 'events-team'];
 /** Never outreach targets. */
 const SKIP_LOCALS = /^(no-?reply|do-?not-?reply|mailer-daemon|postmaster|abuse|privacy|legal|security|billing|support|unsubscribe|webmaster|admin|root)$/;
 const EMAIL_IN_TEXT = /[a-z0-9._%+-]{1,64}@[a-z0-9-]+(?:\.[a-z0-9-]+)+/gi;
@@ -38,7 +40,9 @@ export function registrable(host: string): string {
 
 export function isRoleInbox(address: string): boolean {
   const local = address.split('@')[0].toLowerCase().replace(/[._-]?\d+$/, '');
-  return ROLE_LOCALS.includes(local) || ROLE_LOCALS.some(role => local === `${role}-team` || local === `${role}team`);
+  return ROLE_LOCALS.includes(local) || ROLE_LOCALS.some(role => local === `${role}-team` || local === `${role}team`)
+    // "sponsorships2027" or "event-partners": clearly a shared sponsorship inbox, not a person.
+    || /sponsor|partnership|exhibit/.test(local);
 }
 
 function candidate(address: string, input: { sourceUrl: string | null; via: ContactCandidate['via']; name?: string | null; roleTitle?: string | null; pageHost?: string | null }): ContactCandidate {

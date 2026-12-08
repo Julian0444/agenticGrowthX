@@ -85,11 +85,12 @@ export const EXIT_CRITERIA = defineCriteria({
 
   outreach_prepared: state => {
     const prepared = succeededTasks(state, 'partnerships')
-      .some(task => toolCallList(task.result, 'outreachDrafts').length > 0 || toolCallList(task.result, 'replySummaries').length > 0);
+      // A private draft without a recipient is not outreach yet: it needs a saved contact and an approval request.
+      .some(task => toolCallList(task.result, 'outreachDrafts').some(draft => typeof draft === 'object' && draft !== null && typeof (draft as { to?: unknown }).to === 'string') || toolCallList(task.result, 'replySummaries').length > 0);
     // Drafted, not sent: nothing leaves the app until approvals and the executor exist.
     return prepared
       ? { met: true, detail: 'Outreach is drafted or a reply is interpreted for this project.' }
-      : { met: false, detail: 'Draft outreach or interpret an organizer reply for this project.' };
+      : { met: false, detail: 'Draft outreach to a saved organizer contact (it waits for your approval) or interpret an organizer reply.' };
   },
 
   concept_drafted: state => {
@@ -100,8 +101,18 @@ export const EXIT_CRITERIA = defineCriteria({
       : { met: false, detail: 'Have Producer draft the activation or event concept for this project.' };
   },
 
-  // Nothing can be launched yet: campaigns and publishing arrive in Phase 4.
-  campaign_launched: () => ({ met: false, detail: 'Campaign launch is not available yet; it arrives with the Campaign Launcher.' }),
+  // Launched means a person signed off on the promotion: every asset is decided and at least one approved.
+  // In course mode an approved post is copy ready to publish; nothing is posted for the user.
+  campaign_launched: state => {
+    const campaigns = (state.campaigns ?? []).filter(item => item.status !== 'cancelled' && item.assetStatuses.length > 0);
+    if (!campaigns.length) return { met: false, detail: 'Have Campaign Launcher plan the promotion and draft its posts for your approval.' };
+    const statuses = campaigns.flatMap(item => item.assetStatuses);
+    const waiting = statuses.filter(status => status === 'draft' || status === 'pending_approval').length;
+    const approved = statuses.filter(status => status === 'approved' || status === 'done').length;
+    if (waiting) return { met: false, detail: `${plural(waiting, 'promotion post')} still ${waiting === 1 ? 'waits' : 'wait'} for your approval.` };
+    if (!approved) return { met: false, detail: 'No promotion post was approved. Ask Campaign Launcher for a new draft.' };
+    return { met: true, detail: `The promotion is approved: ${plural(approved, 'post')} ready to publish.` };
+  },
 });
 
 export type ExitCriterionId = keyof typeof EXIT_CRITERIA;

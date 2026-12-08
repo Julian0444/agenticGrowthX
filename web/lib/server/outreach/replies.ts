@@ -17,7 +17,7 @@ export interface ReplyClassification {
 const RULES: Array<{ label: Exclude<ReplyLabel, 'unclear' | 'pricing'>; pattern: RegExp }> = [
   { label: 'unsubscribe', pattern: /\b(unsubscribe|remove me|take me off|stop (?:emailing|contacting|sending)|opt(?:ed)?[- ]?out|do not (?:email|contact)|don't (?:email|contact))\b/i },
   { label: 'out_of_office', pattern: /\b(out of (?:the )?office|ooo|on (?:annual |parental |sick )?leave|auto(?:matic)?[- ]?reply|away until|back on|limited access to (?:my )?email)\b/i },
-  { label: 'decline', pattern: /\b(not interested|no thanks|no, thank you|not a (?:good )?fit|we(?:'ll| will) pass|pass on this|decline|fully booked|sold out|no longer (?:available|accepting)|not (?:taking|accepting) sponsors)\b/i },
+  { label: 'decline', pattern: /\b(not interested|no thanks|no, thank you|not a (?:good )?fit|we(?:'ll| will) pass|pass on this|decline|fully booked|sold out|no longer (?:available|accepting)|not (?:taking|accepting)(?: on)?(?: any)?(?: new)? (?:sponsors|sponsorships|partners))\b/i },
 ];
 const INTERESTED = /\b(interested|let'?s (?:talk|chat|set up|schedule)|happy to (?:chat|talk|help|share|discuss)|sounds (?:good|great)|would love|book a (?:call|time)|available (?:on|for|next)|set up a call)\b/i;
 const PRICE = /(?:\b([A-Z][a-z]+(?:\s[A-Z][a-z]+)?)\b[^.\n$€£]{0,30})?(US\$|\$|€|£|USD|EUR|GBP)\s?(\d{1,3}(?:[,.]\d{3})+|\d+(?:\.\d+)?)\s?(k|K)?\b/g;

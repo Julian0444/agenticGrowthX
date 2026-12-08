@@ -57,9 +57,9 @@ test('firing the same trigger twice creates only one task', (t) => {
 test('every trigger kind deduplicates on its own key', (t) => {
   const { workspaceId, project } = setup(t);
   const fires = [
+    () => fireApprovalDecided(workspaceId, { projectId: project.id, approvalId: 'approval_1', decision: 'approved' }),
     () => fireSchedule(workspaceId, { projectId: project.id, scheduleId: 'weekly-review', dueAt: '2027-01-04T09:00:00Z' }),
     () => fireClaimChanged(workspaceId, { projectId: project.id, subject: 'evt-123', field: 'startDate', previous: '2027-02-10', current: '2027-02-17', sourceUrl: 'https://conf.example/dates', observedAt: '2027-01-05T10:00:00Z' }),
-    () => fireApprovalDecided(workspaceId, { projectId: project.id, approvalId: 'approval_1', decision: 'approved' }),
     () => fireUserMessage(workspaceId, { projectId: project.id, messageId: 'user-msg-1', message: 'Prioritize San Francisco.' }),
   ];
   for (const fire of fires) {
@@ -67,9 +67,19 @@ test('every trigger kind deduplicates on its own key', (t) => {
     assert.equal(fire().duplicate, true);
   }
   assert.equal(taskCount(workspaceId), 4);
-  assert.deepEqual(listTriggers(workspaceId).map(item => item.kind), ['schedule', 'claim_changed', 'approval_decided', 'user_message']);
+  assert.deepEqual(listTriggers(workspaceId).map(item => item.kind), ['approval_decided', 'schedule', 'claim_changed', 'user_message']);
   // A different due time is a different firing.
   assert.equal(fireSchedule(workspaceId, { projectId: project.id, scheduleId: 'weekly-review', dueAt: '2027-01-11T09:00:00Z' }).duplicate, false);
+});
+
+test('approving several posts in a row wakes the Lead once', (t) => {
+  const { workspaceId, project } = setup(t);
+  const first = fireApprovalDecided(workspaceId, { projectId: project.id, approvalId: 'post_1', decision: 'approved' });
+  assert.equal(first.trigger.outcome, 'task_created');
+  const second = fireApprovalDecided(workspaceId, { projectId: project.id, approvalId: 'post_2', decision: 'approved' });
+  assert.equal(second.trigger.outcome, 'ignored', 'the queued Lead task reads both decisions');
+  assert.equal(second.trigger.taskId, first.task?.id);
+  assert.equal(taskCount(workspaceId), 1);
 });
 
 test('a trigger wakes the project with a Lead task, linked run and a truthful timeline entry', (t) => {
@@ -153,9 +163,9 @@ test('recordInboundReply goes through the trigger log and keeps its behavior', (
   assert.equal(legacy.task?.assignedRole, 'partnerships', 'without a project, Partnerships interprets the reply');
   assert.equal(recordInboundReply(workspaceId, { opportunityId: opportunity.id, messageId: 'demo-1', message: 'Sponsorship is $5,000.', simulated: true }).duplicate, true);
 
-  // In Intake, Partnerships is not an allowed role, so the Lead handles the reply.
+  // A reply is always read by Partnerships, even in a stage that does not list it (here Intake): only it can read replies.
   const inProject = recordInboundReply(workspaceId, { opportunityId: opportunity.id, projectId: project.id, messageId: 'demo-2', message: 'The workshop is $4,000.', simulated: true });
-  assert.equal(inProject.task?.assignedRole, 'lead');
+  assert.equal(inProject.task?.assignedRole, 'partnerships');
   assert.equal(inProject.task?.projectId, project.id);
   assert.deepEqual(listTriggers(workspaceId).map(item => [item.kind, item.dedupeKey]), [['inbound_email', 'inbound_email:demo-1'], ['inbound_email', 'inbound_email:demo-2']]);
   assert.ok(readWorkspaceSnapshot(workspaceId).events.some(event => event.kind === 'inbound.simulated' && event.metadata.messageId === 'demo-2'));

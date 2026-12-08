@@ -1,10 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import { database as db, transaction as withTransaction } from '@growthx/storage';
-import type { OutreachMessage, OutreachThread, SuppressionReason } from '../../contracts/outreach';
+import type { EventCost } from '../../contracts/event-gtm';
+import type { OutreachMessage, OutreachThread, SuppressionReason, ThreadView } from '../../contracts/outreach';
 import type { FireTriggerResult } from '../../contracts/trigger';
 import { applyTrigger, WorkspaceNotFound } from '../workspace/repository';
 import { classifyReply, type ReplyClassification, type ReplyLabel } from './replies';
-import { applySuppression, insertInboundMessage } from './store';
+import { applySuppression, insertInboundMessage, listThreads, readThread } from './store';
 
 // Receiving replies. In one transaction a reply is recorded (once per
 // provider message ID), labeled by deterministic code, an unsubscribe is
@@ -56,6 +57,44 @@ function mapTerm(record: Row): ThreadTerm {
   return { id: String(record.id), threadId: String(record.thread_id), messageId: String(record.message_id), field: String(record.field), value: String(record.value), status: record.status as ThreadTerm['status'], createdAt: String(record.created_at) };
 }
 
+/** Read a money amount from a stated term ("$5,000", "USD 5000", "5,000 dollars"). Null when there is none. */
+export function statedAmount(value: string): { amount: number; currency: string } | null {
+  const match = value.match(/(?:\$|USD\s*|US\$\s*)\s*([\d][\d,]*(?:\.\d+)?)\s*(k\b)?/i) ?? value.match(/([\d][\d,]*(?:\.\d+)?)\s*(k\b)?\s*(?:USD|dollars)/i);
+  if (!match) return null;
+  const amount = Number(match[1].replace(/,/g, '')) * (match[2] ? 1000 : 1);
+  return Number.isFinite(amount) && amount > 0 ? { amount, currency: 'USD' } : null;
+}
+
+/**
+ * Sponsorship prices an organizer stated in a reply about this opportunity, as
+ * cost lines for fit scoring. Stated, not confirmed: the status says so.
+ */
+export function statedCostsForOpportunity(workspaceId: string, opportunityId: string): EventCost[] {
+  const terms = db().prepare(`SELECT t.id, t.field, t.value, t.message_id, t.created_at FROM thread_terms t JOIN outreach_threads th ON th.id = t.thread_id
+    WHERE t.workspace_id = ? AND th.opportunity_id = ? ORDER BY t.created_at`).all(workspaceId, opportunityId) as Row[];
+  return terms.flatMap(term => {
+    const field = String(term.field); const value = String(term.value);
+    if (!/price|cost|fee|sponsor|package|tier|gold|silver|bronze|platinum/i.test(`${field} ${value}`)) return [];
+    const stated = statedAmount(value);
+    if (!stated) return [];
+    return [{
+      id: String(term.id), category: 'sponsorship (stated by the organizer)', amountMin: String(stated.amount), amountMax: String(stated.amount), currency: stated.currency, unit: 'package', status: 'stated',
+      source: { id: `message:${String(term.message_id)}`, url: null, title: 'Organizer reply', publisher: null, observedAt: String(term.created_at), reuseStatus: null },
+    }];
+  });
+}
+
+/** The opportunity a thread is about, or null. */
+export function threadOpportunityId(workspaceId: string, threadId: string): string | null {
+  const record = db().prepare('SELECT opportunity_id FROM outreach_threads WHERE id = ? AND workspace_id = ?').get(threadId, workspaceId) as Row | undefined;
+  return record?.opportunity_id == null ? null : String(record.opportunity_id);
+}
+
+/** Store a recomputed fit after new cost information. Only the score changes; action, state and reasons stay. */
+export function updateOpportunityFit(workspaceId: string, opportunityId: string, fit: number): void {
+  db().prepare('UPDATE opportunities SET fit = ?, updated_at = ? WHERE id = ? AND workspace_id = ?').run(fit, new Date().toISOString(), opportunityId, workspaceId);
+}
+
 export function listTerms(workspaceId: string, threadId: string): ThreadTerm[] {
   return (db().prepare('SELECT * FROM thread_terms WHERE workspace_id = ? AND thread_id = ? ORDER BY created_at, rowid').all(workspaceId, threadId) as Row[]).map(mapTerm);
 }
@@ -94,5 +133,20 @@ export function receiveReply(workspaceId: string, input: Parameters<typeof inser
       message: suppressed ? 'A reply asked to unsubscribe; the address is suppressed and nothing more will be sent to it.' : `A reply arrived (${classification.label.replace('_', ' ')}).`,
     }) : null;
     return { duplicate: false, message, thread: recorded.thread, classification, suppressed, trigger };
+  });
+}
+
+/** The project's email threads with labels and stated terms, newest activity last. */
+export function projectThreads(workspaceId: string, projectId: string): ThreadView[] {
+  return listThreads(workspaceId, { projectId }).map(item => {
+    const { thread, contact, messages } = readThread(workspaceId, item.id);
+    return {
+      id: thread.id, opportunityId: thread.opportunityId, organization: contact.organization, address: messages.find(message => message.direction === 'outbound')?.toAddress ?? '',
+      messages: messages.map(message => ({
+        id: message.id, direction: message.direction, status: message.status, subject: message.subject, body: message.body.slice(0, 4_000), simulated: message.simulated,
+        at: message.receivedAt ?? message.sentAt ?? message.createdAt, label: message.direction === 'inbound' ? readLabel(workspaceId, message.id)?.label ?? null : null,
+      })),
+      terms: listTerms(workspaceId, thread.id).map(term => ({ field: term.field, value: term.value, status: term.status })),
+    };
   });
 }

@@ -168,7 +168,7 @@ test('Qualifier ranks with computed fit: a known cost over budget lowers the ran
     [toolCall('s1', 'saveQualification', { opportunityId: opportunities[FLOCK].id, action: 'sponsor', state: 'planned', rationale: 'Strong audience and location match for this brief.' })],
     [toolCall('s2', 'saveQualification', { opportunityId: opportunities[FLOCK].id, action: 'attend', state: 'needs_review', rationale: 'Good audience match, but the cheapest sponsorship tier is over budget, so attend instead.' })],
     [toolCall('s3', 'saveQualification', { opportunityId: opportunities[SEV0].id, action: 'sponsor', state: 'planned', rationale: 'This will generate strong ROI for the team.' })],
-    [toolCall('s4', 'saveQualification', { opportunityId: opportunities[SEV0].id, action: 'sponsor', state: 'planned', rationale: 'Local, in the window, overlapping data audience; sponsorship cost is unknown and must be asked.' })],
+    [toolCall('s4', 'saveQualification', { opportunityId: opportunities[SEV0].id, action: 'sponsor', state: 'planned', rationale: 'Local, in the window, overlapping data audience; sponsorship cost is unknown and must be asked. Fit is relative, not ROI, and there is no guarantee of leads.' })],
   ], after));
   const out = results(after);
   const second = JSON.parse(out.get('c2')!.content) as { ranked: Array<{ opportunityId: string; fit: { score: number; dimensions: { cost: number | null }; cost: { status: string; amount: number | null } } }> };
@@ -184,7 +184,7 @@ test('Qualifier ranks with computed fit: a known cost over budget lowers the ran
   assert.equal(out.get('s1')!.is_error, true, 'cannot plan an event whose computed fit is under 60');
   assert.notEqual(out.get('s2')!.is_error, true);
   assert.match(out.get('s3')!.content, /not ROI/);
-  assert.notEqual(out.get('s4')!.is_error, true);
+  assert.notEqual(out.get('s4')!.is_error, true, 'saying what fit is not (not ROI, no guarantee) is allowed');
 
   const saved = readWorkspaceSnapshot(workspaceId).opportunities;
   const savedFlock = saved.find(item => item.id === opportunities[FLOCK].id)!;
@@ -217,4 +217,22 @@ test('Discover → Qualify → Engage exit criteria work end to end with the stu
   await dispatchClaimedTask(followUp, { repository: { completeAgentTask, failTask: () => undefined }, client: stub, now: NOW });
   const state = readProjectState(workspaceId, project.id);
   assert.equal(state.project.stage, 'engage');
+});
+
+test('a title-only event is unknown on audience unless its title matches, and partial words count', () => {
+  const brief = { topics: 'ship AI services to production', audience: 'Platform engineering leads' };
+  const bare = (title: string) => ({ title, topics: [], category: null });
+  assert.equal(icpOverlap(brief, bare('Interrupt 27')), null);
+  assert.equal(icpOverlap(brief, bare('PlatformCon Live Day')), 0.75);
+  assert.equal(icpOverlap(brief, bare('AI Platform Summit')), 1);
+  // With topics, a miss is still a real mismatch.
+  assert.equal(icpOverlap(brief, { title: 'Gardening Fair', topics: ['plants'], category: null }), 0);
+});
+
+test('nearby Bay Area cities count when the brief allows them', () => {
+  const at = (city: string) => ({ city, country: 'United States', modality: null });
+  assert.equal(geographyMatch('San Francisco and nearby cities', at('Santa Clara')), 0.8);
+  assert.equal(geographyMatch('San Francisco and nearby cities', at('San Francisco')), 1);
+  assert.equal(geographyMatch('San Francisco', at('Santa Clara')), 0);
+  assert.equal(geographyMatch('San Francisco and nearby cities', at('Austin')), 0);
 });
