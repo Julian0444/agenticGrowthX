@@ -690,3 +690,46 @@ test('a tool input over a length bound is told the bound', async () => {
   assert.ok(refused && refused.type === 'tool_result' && refused.is_error === true);
   assert.match(String(refused.content), /input\.objective must be at most \d+ characters \(it has 5000\)/);
 });
+
+test('a keyword search that matches nothing shows the catalog events for the same place and dates', async () => {
+  const requests: Array<{ messages: AnthropicMessage[]; tools: unknown[] }> = [];
+  const captures = { completed: [] as unknown[] };
+  const client = scriptedClient([
+    response([toolUse('search', 'searchCatalog', { q: 'zzzxqvnonmatchingevent', from: '2026-10-01', to: '2027-06-30', country: 'United Kingdom', city: 'London' })]),
+    response([toolUse('done', 'completeTask', finalInput)]),
+  ], requests);
+  await dispatchClaimedTask(claim('scout'), { repository: repositoryStub(captures), client, now: fixedNow });
+  const results = requests[1].messages.filter(message => message.role === 'user').flatMap(message => Array.isArray(message.content) ? message.content : []);
+  const block = results.find(item => item.type === 'tool_result' && item.tool_use_id === 'search');
+  assert.ok(block && block.type === 'tool_result' && block.is_error !== true);
+  const found = JSON.parse(String(block.content)) as { events: Array<{ city: string | null; startDate: string | null }>; note?: string };
+  assert.ok(found.events.length > 0 && found.events.length <= 3, 'the catalog has London events in that window');
+  assert.ok(found.events.every(event => /london/i.test(event.city ?? '')), 'place stays a constraint');
+  assert.match(found.note ?? '', /No catalog event matched those keywords/);
+  const completion = captures.completed[0] as { events?: Array<{ kind: string; message: string; metadata: Record<string, unknown> }> };
+  const search = completion.events?.find(event => event.kind === 'catalog_search');
+  assert.equal(search?.metadata.withoutKeywords, true);
+  assert.match(search?.message ?? '', /none matched the keywords/);
+});
+
+test('a keyword search that matches keeps its own results, and a place with no events stays empty', async () => {
+  const requests: Array<{ messages: AnthropicMessage[]; tools: unknown[] }> = [];
+  const client = scriptedClient([
+    response([toolUse('search', 'searchCatalog', { q: 'AI', from: '2026-10-01', to: '2026-12-31', country: 'US', city: 'San Francisco' })]),
+    response([toolUse('done', 'completeTask', finalInput)]),
+  ], requests);
+  await dispatchClaimedTask(claim('scout'), { repository: repositoryStub({ completed: [] }), client, now: fixedNow });
+  const matched = JSON.parse(String((requests[1].messages.at(-1)?.content as unknown as Array<{ content: string }>)[0].content)) as { note?: string; totalReturned: number };
+  assert.equal(matched.note, undefined);
+  assert.ok(matched.totalReturned >= 1);
+
+  const empty: Array<{ messages: AnthropicMessage[]; tools: unknown[] }> = [];
+  const nowhere = scriptedClient([
+    response([toolUse('search', 'searchCatalog', { q: 'AI', from: '2026-10-01', to: '2026-12-31', country: '', city: 'Zzyzx Nowhere' })]),
+    response([toolUse('done', 'completeTask', finalInput)]),
+  ], empty);
+  await dispatchClaimedTask(claim('scout'), { repository: repositoryStub({ completed: [] }), client: nowhere, now: fixedNow });
+  const none = JSON.parse(String((empty[1].messages.at(-1)?.content as unknown as Array<{ content: string }>)[0].content)) as { note?: string; totalReturned: number };
+  assert.equal(none.totalReturned, 0, 'no event is invented for a place the catalog does not cover');
+  assert.equal(none.note, undefined);
+});

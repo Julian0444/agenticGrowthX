@@ -856,14 +856,22 @@ async function toolHandler(
         q: String(args.q ?? '').slice(0, 180), from: String(args.from ?? ''), to: String(args.to ?? ''), country, city,
         scope: 'upcoming', sector: 'tech', page: 1, pageSize: 30,
       };
-      let events = searchEvents(filters, now()).events;
-      if (city) events = events.filter(event => event.city?.toLocaleLowerCase().includes(city.toLocaleLowerCase()));
+      const inPlace = (found: EventSummary[]) => city ? found.filter(event => event.city?.toLocaleLowerCase().includes(city.toLocaleLowerCase())) : found;
+      let events = inPlace(searchEvents(filters, now()).events);
+      // Keywords keep only events whose text contains one of them. When none does, show what the catalog has for
+      // the same place and dates, so Scout judges fit itself instead of reporting an empty catalog.
+      const withoutKeywords = !events.length && filters.q.trim().length > 0;
+      if (withoutKeywords) events = inPlace(searchEvents({ ...filters, q: '' }, now()).events);
       const remaining = Math.max(0, MAX_CANDIDATES - state.candidates.size);
       const limited = events.filter(event => !state.candidates.has(event.id)).slice(0, remaining);
       for (const event of limited) state.candidates.set(event.id, { id: event.id, title: event.title, sourceEvidenceIds: [] });
       state.catalogSearchResult = limited;
-      state.toolEvents.push({ role: 'scout', kind: 'catalog_search', message: `Searched the catalog and received ${limited.length} candidate event${limited.length === 1 ? '' : 's'}.`, opportunityId: context.opportunity?.id ?? null, metadata: { returned: limited.length, q: filters.q, country, city, from: filters.from, to: filters.to } });
-      return { events: limited, totalReturned: limited.length, limitedTo: MAX_CANDIDATES, cityFilter: city || null };
+      const widened = withoutKeywords && limited.length > 0;
+      state.toolEvents.push({ role: 'scout', kind: 'catalog_search', message: `Searched the catalog and received ${limited.length} candidate event${limited.length === 1 ? '' : 's'}${widened ? ' for the place and dates; none matched the keywords' : ''}.`, opportunityId: context.opportunity?.id ?? null, metadata: { returned: limited.length, q: filters.q, country, city, from: filters.from, to: filters.to, ...(widened ? { withoutKeywords: true } : {}) } });
+      return {
+        events: limited, totalReturned: limited.length, limitedTo: MAX_CANDIDATES, cityFilter: city || null,
+        ...(widened ? { note: 'No catalog event matched those keywords. These are the upcoming events for the same place and dates, without the keywords: inspect them and save only the ones that genuinely fit the brief.' } : {}),
+      };
     }
     case 'getEventEvidence': {
       const eventId = String(args.eventId ?? '');
