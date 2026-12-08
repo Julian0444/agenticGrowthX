@@ -4,7 +4,7 @@ import { join, relative } from 'node:path';
 import test from 'node:test';
 import type { WorkspaceSnapshot } from '../lib/contracts/agent-workspace';
 import { liveMapEvents } from '../components/taste/live-map-events';
-import { DEFAULT_BRIEF, upcomingWindow } from '../lib/contracts/event-brief';
+import { DEFAULT_BRIEF, upcomingWindow, windowHasPassed } from '../lib/contracts/event-brief';
 import { brandForWebsite, websiteHost, type CompanyBrand } from '../lib/contracts/company-brand';
 
 // The app always starts from a new brief: there is no prepared demo, no example
@@ -75,4 +75,13 @@ test('a brand is shown only for the website it was read from', () => {
   assert.equal(brandForWebsite(null, 'acme.dev'), null);
   assert.equal(websiteHost('www.example.com'), 'example.com');
   assert.equal(websiteHost(''), '', 'no website means a text fallback, not a default logo');
+});
+
+test('a saved planning window that has ended is flagged, and only a window that has ended', () => {
+  const today = new Date(2026, 11, 8);
+  assert.equal(windowHasPassed({ to: '2026-11-30' }, today), true, 'the window ended last month');
+  assert.equal(windowHasPassed({ to: '2026-12-07' }, today), true);
+  assert.equal(windowHasPassed({ to: '2026-12-08' }, today), false, 'a window that ends today is still open');
+  assert.equal(windowHasPassed({ to: '2027-02-06' }, today), false);
+  assert.equal(windowHasPassed({ to: '' }, today), false, 'an unset date is not a passed date');
 });
