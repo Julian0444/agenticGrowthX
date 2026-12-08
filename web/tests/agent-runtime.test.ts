@@ -119,6 +119,44 @@ test('dispatcher returns an error tool result for unauthorized tools and rejects
   assert.equal(completion.nextTasks?.length ?? 0, 0);
 });
 
+test('strict tool schemas sent to Anthropic keep minItems at 0 or 1 and the bound is checked locally', async () => {
+  const minItemsAbove1 = (value: unknown): boolean => {
+    if (Array.isArray(value)) return value.some(minItemsAbove1);
+    if (!value || typeof value !== 'object') return false;
+    const record = value as Record<string, unknown>;
+    return (typeof record.minItems === 'number' && record.minItems > 1) || Object.values(record).some(minItemsAbove1);
+  };
+  const requests: Array<{ messages: AnthropicMessage[]; tools: unknown[] }> = [];
+  const client = scriptedClient([
+    response([toolUse('one-option', 'askUser', { question: 'Which city should the event be in?', options: [{ label: 'SF', answer: 'San Francisco' }] })]),
+    response([toolUse('done', 'completeTask', finalInput)]),
+  ], requests);
+  await dispatchClaimedTask(claim('lead'), { repository: repositoryStub(), client });
+  assert.ok(minItemsAbove1(getRoleDefinition('lead').tools), 'askUser still declares at least two options');
+  assert.equal(minItemsAbove1(requests[0].tools), false);
+  const toolResults = requests[1].messages.filter(message => message.role === 'user').flatMap(message => Array.isArray(message.content) ? message.content : []);
+  assert.ok(toolResults.some(block => block.type === 'tool_result' && block.is_error === true && block.tool_use_id === 'one-option'));
+});
+
+test('a model that answers in prose is reminded once to finish with completeTask', async () => {
+  const prose = { type: 'text' as const, text: 'The project is in Discover, so I will not create an event yet.' };
+  const captures = { completed: [] as unknown[] };
+  const requests: Array<{ messages: AnthropicMessage[]; tools: unknown[] }> = [];
+  await dispatchClaimedTask(claim('lead'), {
+    repository: repositoryStub(captures),
+    client: scriptedClient([response([prose], 'end_turn'), response([toolUse('done', 'completeTask', finalInput)])], requests),
+  });
+  assert.equal(captures.completed.length, 1);
+  assert.match(String(requests[1].messages.at(-1)?.content), /completeTask/);
+
+  const failures: Array<{ error: string; retryable?: boolean }> = [];
+  await assert.rejects(dispatchClaimedTask(claim('lead'), {
+    repository: repositoryStub({ failures }),
+    client: scriptedClient([response([prose], 'end_turn'), response([prose], 'end_turn')]),
+  }), /without calling completeTask \(stop reason: end_turn\)/);
+  assert.equal(failures.length, 1);
+});
+
 test('dispatcher caps model tool calls and records a non-retryable limit failure', async () => {
   const failures: Array<{ error: string; retryable?: boolean }> = [];
   const tooMany = Array.from({ length: 11 }, (_, index) => toolUse(`read-${index}`, 'readBrief', {}));
@@ -474,6 +512,24 @@ test('Anthropic configuration is explicit and requires the workspace ID before a
   assert.throws(() => new AnthropicModelClient({ apiKey: '', model: 'claude-sonnet-4-5', workspaceId: 'wrkspc_test' }), AgentModelConfigurationError);
   assert.throws(() => new AnthropicModelClient({ apiKey: 'key', model: '', workspaceId: 'wrkspc_test' }), AgentModelConfigurationError);
   assert.throws(() => new AnthropicModelClient({ apiKey: 'key', model: 'claude-sonnet-4-5' }), /ANTHROPIC_WORKSPACE_ID is required/);
+});
+
+test('Anthropic client leaves room for a full draft and refuses a tool call cut off at the output limit', async () => {
+  let maxTokens: unknown;
+  const client = new AnthropicModelClient({
+    apiKey: 'key', model: 'claude-haiku-4-5', workspaceId: 'wrkspc_test',
+    fetcher: async (_input, init) => {
+      maxTokens = JSON.parse(String(init?.body)).max_tokens;
+      return new Response(JSON.stringify(response([toolUse('cut', 'proposeDraftRevision', { title: 'Half' })], 'max_tokens')), { status: 200 });
+    },
+  });
+  await assert.rejects(client.createMessage({ system: 'role', messages: [], tools: [] }), (error: unknown) => {
+    assert.ok(error instanceof AgentModelRequestError);
+    assert.match(error.message, /ANTHROPIC_MAX_TOKENS/);
+    assert.equal(error.retryable, false);
+    return true;
+  });
+  assert.equal(maxTokens, 8_000);
 });
 
 test('Anthropic client adds workspace header and redacts credentials from provider errors', async () => {

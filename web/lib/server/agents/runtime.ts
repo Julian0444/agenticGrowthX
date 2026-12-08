@@ -584,6 +584,7 @@ function validateSchema(schema: Record<string, unknown>, value: unknown, path = 
   if (type === 'array') {
     if (!Array.isArray(value)) return `${path} must be an array`;
     if (typeof schema.maxItems === 'number' && value.length > schema.maxItems) return `${path} has too many items`;
+    if (typeof schema.minItems === 'number' && value.length < schema.minItems) return `${path} needs at least ${schema.minItems} items`;
     if (object(schema.items)) for (let i = 0; i < value.length; i++) {
       const invalid = validateSchema(schema.items, value[i], `${path}[${i}]`);
       if (invalid) return invalid;
@@ -1334,6 +1335,8 @@ function anthropicStrictSchema(schema: Record<string, unknown>): Record<string, 
   const result: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(schema)) {
     if (unsupported.has(key)) continue;
+    // Strict mode accepts minItems of only 0 or 1.
+    if (key === 'minItems' && typeof value === 'number' && value > 1) continue;
     if (Array.isArray(value)) result[key] = value.map(item => object(item) ? anthropicStrictSchema(item) : item);
     else if (object(value)) result[key] = anthropicStrictSchema(value);
     else result[key] = value;
@@ -1375,6 +1378,7 @@ async function runModel(
   const apiTools = client.model.startsWith('brainbase/') ? definition.tools : definition.tools.map(item => ({ ...item, input_schema: anthropicStrictSchema(item.input_schema) }));
   let totalCalls = 0;
   let finalResultRepairs = 0;
+  let finishReminded = false;
   const maxCalls = Math.min(MAX_TOOL_CALLS, definition.maxToolCalls);
   /** One role tool call: schema check, then the handler, which only writes to staged state. */
   async function runCall(name: string, input: unknown): Promise<{ content: string; isError: boolean }> {
@@ -1434,7 +1438,14 @@ async function runModel(
       return validateFinalResult(finalBlock.input);
     }
     if (!toolUses.length || response.stop_reason !== 'tool_use') {
-      throw new Error('The model ended without calling completeTask; no agent result was persisted.');
+      // A reply in prose instead of tool calls gets one reminder before the task fails.
+      if (!toolUses.length && response.stop_reason === 'end_turn' && response.content.length && !finishReminded) {
+        finishReminded = true;
+        messages.push({ role: 'assistant', content: response.content });
+        messages.push({ role: 'user', content: 'Reply with tool calls only. Finish this task now with completeTask: put what you did in summary and anything you could not do in blockers.' });
+        continue;
+      }
+      throw new Error(`The model ended without calling completeTask (stop reason: ${response.stop_reason ?? 'none'}); no agent result was persisted.`);
     }
     // Once the budget is spent the agent gets one more turn to finish with what it has,
     // so staged work is saved instead of discarded.

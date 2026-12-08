@@ -60,8 +60,10 @@ export class AgentModelRequestError extends Error {
 
 const DEFAULT_TIMEOUT_MS = 120_000;
 const MAX_TIMEOUT_MS = 120_000;
-const DEFAULT_MAX_TOKENS = 1_400;
-const MAX_MAX_TOKENS = 2_400;
+// Producer drafts a whole event in one tool call, which does not fit in a couple of
+// thousand tokens. Only tokens actually generated are billed. ANTHROPIC_MAX_TOKENS overrides it.
+const DEFAULT_MAX_TOKENS = 8_000;
+const MAX_MAX_TOKENS = 32_000;
 
 function boundedInteger(value: number | undefined, fallback: number, max: number): number {
   if (!Number.isFinite(value)) return fallback;
@@ -100,7 +102,7 @@ export class AnthropicModelClient {
     this.model = model.trim();
     this.fetcher = options.fetcher ?? fetch;
     this.timeoutMs = boundedInteger(options.timeoutMs, DEFAULT_TIMEOUT_MS, MAX_TIMEOUT_MS);
-    this.maxTokens = boundedInteger(options.maxTokens, DEFAULT_MAX_TOKENS, MAX_MAX_TOKENS);
+    this.maxTokens = boundedInteger(options.maxTokens ?? (Number(process.env.ANTHROPIC_MAX_TOKENS) || undefined), DEFAULT_MAX_TOKENS, MAX_MAX_TOKENS);
   }
 
   async createMessage(input: {
@@ -145,7 +147,13 @@ export class AnthropicModelClient {
       if (!payload || typeof payload !== 'object' || !Array.isArray((payload as AnthropicResponse).content)) {
         throw new AgentModelRequestError('Anthropic returned an invalid Messages API response.', response.status, false);
       }
-      return payload as AnthropicResponse;
+      const message = payload as AnthropicResponse;
+      // A reply cut off at the output limit carries a partial tool call; running it would
+      // only make the model repeat the same oversized answer.
+      if (message.stop_reason === 'max_tokens' && message.content.some(block => block.type === 'tool_use')) {
+        throw new AgentModelRequestError('Anthropic stopped the reply at the output limit before the tool call was complete. Raise ANTHROPIC_MAX_TOKENS.', response.status, false);
+      }
+      return message;
     } catch (error) {
       if (error instanceof AgentModelRequestError || error instanceof AgentModelConfigurationError) throw error;
       if (error instanceof Error && error.name === 'AbortError') {
