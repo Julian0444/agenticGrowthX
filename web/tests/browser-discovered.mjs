@@ -48,7 +48,7 @@ try {
     const context = await browser.newContext({ viewport });
     const page = await context.newPage();
     page.on('pageerror', error => runtimeErrors.push(error.message));
-    await page.goto(origin);
+    await page.goto(`${origin}/classic`);
     await page.getByLabel('Your company website').fill('example.com');
     await page.getByRole('button', { name: 'Continue' }).click();
     await page.getByLabel('Who’s in the room?').fill('Platform engineering leads');

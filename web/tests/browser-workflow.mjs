@@ -27,7 +27,7 @@ const current = [
 ].join('\n');
 
 try {
-  await page.goto(origin);
+  await page.goto(`${origin}/classic`);
   await page.getByLabel('Your company website').fill('example.com');
   await page.getByRole('button', { name: 'Continue' }).click();
   await page.getByLabel('Who’s in the room?').fill('Platform engineering leads at Series B–D startups');
