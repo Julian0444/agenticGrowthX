@@ -6,7 +6,7 @@ import test from 'node:test';
 import { closeDatabase } from '@growthx/storage';
 import type { AgentTask, EventDraftRecord, WorkspaceOpportunity } from '../lib/contracts/agent-workspace';
 import type { ResearchBrief } from '../lib/contracts/event-gtm';
-import type { ProjectState } from '../lib/contracts/project';
+import type { ProjectCampaignAction, ProjectState } from '../lib/contracts/project';
 import {
   CRITERIA_THRESHOLDS, EXIT_CRITERIA, HOST_PLAYBOOK, PLAYBOOKS, SPONSOR_PLAYBOOK,
   advanceProjectStage, ensurePlaybooks, projectStageProgress,
@@ -49,7 +49,7 @@ function draft(opportunityId: string): EventDraftRecord {
 function state(overrides: Partial<ProjectState> = {}): ProjectState {
   return {
     project: { id: 'project_1', playbookId: SPONSOR_PLAYBOOK.id, stage: 'intake', goal: 'Sponsor events', budget: { amount: 15000, currency: 'USD' }, status: 'active', createdAt: timestamp, updatedAt: timestamp },
-    playbook: SPONSOR_PLAYBOOK, stageEnteredAt: timestamp, brief, runs: [], tasks: [], opportunities: [], drafts: [], ...overrides,
+    playbook: SPONSOR_PLAYBOOK, stageEnteredAt: timestamp, brief, runs: [], tasks: [], opportunities: [], drafts: [], campaignActions: [], ...overrides,
   };
 }
 
@@ -166,10 +166,29 @@ test('concept_drafted needs a finished Producer task whose opportunity has a dra
   assert.equal(met('concept_drafted', state({ tasks: [{ ...producer, status: 'running' }], drafts: [draft('opp_concept')] })), false);
 });
 
-test('campaign_launched cannot pass until campaigns exist', () => {
-  const result = EXIT_CRITERIA.campaign_launched(state());
-  assert.equal(result.met, false);
-  assert.match(result.detail, /not available yet/);
+test('campaign_launched needs an approved campaign action that ran; a simulated run counts', () => {
+  const action = (overrides: Partial<ProjectCampaignAction> = {}): ProjectCampaignAction => ({ approvalId: 'approval_1', kind: 'post_social', status: 'pending', executed: false, simulated: false, ...overrides });
+  const none = EXIT_CRITERIA.campaign_launched(state());
+  assert.equal(none.met, false);
+  assert.match(none.detail, /Have Campaign prepare the campaign/);
+
+  const pending = EXIT_CRITERIA.campaign_launched(state({ campaignActions: [action()] }));
+  assert.equal(pending.met, false, 'drafting or requesting approval is not a launch');
+  assert.match(pending.detail, /1 campaign action waiting for your approval/);
+
+  const scheduled = EXIT_CRITERIA.campaign_launched(state({ campaignActions: [action({ status: 'approved' })] }));
+  assert.equal(scheduled.met, false, 'approved but not yet run is not a launch');
+  assert.match(scheduled.detail, /scheduled/);
+
+  assert.equal(met('campaign_launched', state({ campaignActions: [action({ status: 'rejected' }), action({ status: 'failed' })] })), false);
+
+  const simulated = EXIT_CRITERIA.campaign_launched(state({ campaignActions: [action(), action({ kind: 'publish_event', status: 'executed', executed: true, simulated: true })] }));
+  assert.equal(simulated.met, true);
+  assert.match(simulated.detail, /1 approved campaign action ran \(simulated; nothing was published\)/);
+
+  const real = EXIT_CRITERIA.campaign_launched(state({ campaignActions: [action({ status: 'executed', executed: true })] }));
+  assert.equal(real.met, true);
+  assert.doesNotMatch(real.detail, /simulated/);
 });
 
 // --- Against the real repository --------------------------------------------

@@ -102,7 +102,7 @@ function learn(projectId: string): void {
   db().prepare('INSERT INTO project_stage_transitions(id, workspace_id, project_id, from_stage, to_stage, criteria_json, created_at) VALUES(?, ?, ?, ?, ?, ?, ?)')
     .run(`transition_${randomUUID()}`, workspaceId, projectId, from, 'learn', JSON.stringify({ setBy: 'demo-tool' }), now);
   const { run } = createRun(workspaceId, { idempotencyKey: `demo-learn-${projectId}-${Date.now()}`, initialRole: 'analyst', objective: 'Write the post-event report for this project from the recorded numbers.', projectId });
-  appendTimelineEvent(workspaceId, { runId: run.id, role: 'system', kind: 'demo.stage', message: 'Moved to Learn by the demo tool. The app does not track campaign launches yet, so a project cannot reach Learn on its own.', metadata: { projectId, demo: true } });
+  appendTimelineEvent(workspaceId, { runId: run.id, role: 'system', kind: 'demo.stage', message: 'Moved to Learn by the demo tool, without waiting for an approved campaign action to run.', metadata: { projectId, demo: true } });
   console.log('Project moved to Learn and an Analyst task was queued. Keep the worker running.');
 }
 

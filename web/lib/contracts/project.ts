@@ -1,4 +1,5 @@
 import type { AgentRun, AgentTask, EventDraftRecord, WorkspaceAgentRole, WorkspaceOpportunity } from './agent-workspace';
+import type { ApprovalStatus } from './approval';
 import type { ResearchBrief } from './event-gtm';
 
 export type PlaybookKind = 'sponsor' | 'host';
@@ -69,6 +70,18 @@ export interface ProjectState {
   opportunities: WorkspaceOpportunity[];
   /** The latest version of each draft. */
   drafts: EventDraftRecord[];
+  /** Campaign posts and event pages sent for approval in this project, oldest first. */
+  campaignActions: ProjectCampaignAction[];
+}
+
+/** One campaign action a person was asked to approve, and whether the executor has run it. */
+export interface ProjectCampaignAction {
+  approvalId: string;
+  kind: 'post_social' | 'publish_event';
+  status: ApprovalStatus;
+  /** The approved action ran. In course mode the run is simulated and nothing is delivered. */
+  executed: boolean;
+  simulated: boolean;
 }
 
 export interface ExitCriterionResult {

@@ -20,7 +20,7 @@ import { AGENT_ROLES } from '@/lib/contracts/agent-workspace';
 import type { CompanyBrand, EventDesignBrief } from '@/lib/contracts/company-brand';
 import type { ClaimStatus, DiscoveredEventView } from '@/lib/contracts/discovery';
 import type {
-  AdvanceStageInput, CreateProjectInput, ExitCriteriaRegistry, ExitCriterionResult, Playbook, PlaybookKind, Project, ProjectBudget, ProjectState, ProjectStatus, StageTransition,
+  AdvanceStageInput, CreateProjectInput, ExitCriteriaRegistry, ExitCriterionResult, Playbook, PlaybookKind, Project, ProjectBudget, ProjectCampaignAction, ProjectState, ProjectStatus, StageTransition,
 } from '@/lib/contracts/project';
 import { TRIGGER_KINDS, type FireTriggerInput, type FireTriggerResult, type TriggerKind, type TriggerOutcome, type TriggerRecord } from '@/lib/contracts/trigger';
 
@@ -1059,9 +1059,17 @@ export function readProjectState(workspaceId: string, projectId: string): Projec
     JOIN (SELECT opportunity_id, MAX(version) AS version FROM drafts WHERE workspace_id = ? GROUP BY opportunity_id) latest
     ON latest.opportunity_id = d.opportunity_id AND latest.version = d.version WHERE d.workspace_id = ? ORDER BY d.updated_at DESC`).all(workspaceId, workspaceId)).map(mapDraft);
   const entered = row<{ created_at: string }>(db().prepare('SELECT created_at FROM project_stage_transitions WHERE workspace_id = ? AND project_id = ? AND to_stage = ? ORDER BY created_at DESC LIMIT 1').get(workspaceId, projectId, project.stage));
+  // Only the executor writes executions, so "executed" here means an approved action really ran (or was simulated in course mode).
+  const campaignActions = rows<{ id: string; kind: string; status: string; execution_status: string | null; simulated: number | null }>(db().prepare(`SELECT a.id, a.kind, a.status, e.status AS execution_status, e.simulated
+    FROM approval_requests a LEFT JOIN executions e ON e.approval_id = a.id
+    WHERE a.workspace_id = ? AND a.project_id = ? AND a.kind IN ('post_social', 'publish_event') ORDER BY a.created_at, a.rowid`).all(workspaceId, projectId))
+    .map((item): ProjectCampaignAction => ({
+      approvalId: item.id, kind: item.kind as ProjectCampaignAction['kind'], status: item.status as ProjectCampaignAction['status'],
+      executed: item.status === 'executed' && item.execution_status === 'succeeded', simulated: item.simulated === 1,
+    }));
   return {
     project, playbook, stageEnteredAt: entered?.created_at ?? project.createdAt,
-    brief: briefRecord ? parseJson(briefRecord.data_json, null as ResearchBrief | null) : null, runs, tasks, opportunities, drafts,
+    brief: briefRecord ? parseJson(briefRecord.data_json, null as ResearchBrief | null) : null, runs, tasks, opportunities, drafts, campaignActions,
   };
 }
 

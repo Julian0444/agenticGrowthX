@@ -100,8 +100,20 @@ export const EXIT_CRITERIA = defineCriteria({
       : { met: false, detail: 'Have Producer draft the activation or event concept for this project.' };
   },
 
-  // Nothing can be launched yet: campaigns and publishing arrive in Phase 4.
-  campaign_launched: () => ({ met: false, detail: 'Campaign launch is not available yet; it arrives with the Campaign Launcher.' }),
+  // Launched means a person approved a campaign action (a campaign post or the event page) and the
+  // executor ran it. In course mode that run is simulated, which still counts: nothing was delivered.
+  campaign_launched: state => {
+    const actions = state.campaignActions;
+    const ran = actions.filter(action => action.executed);
+    if (ran.length) {
+      return { met: true, detail: `${plural(ran.length, 'approved campaign action')} ran${ran.every(action => action.simulated) ? ' (simulated; nothing was published)' : ''}.` };
+    }
+    const waiting = actions.filter(action => action.status === 'pending').length;
+    const scheduled = actions.filter(action => action.status === 'approved').length;
+    if (waiting) return { met: false, detail: `${plural(waiting, 'campaign action')} waiting for your approval; the campaign launches when an approved one runs.` };
+    if (scheduled) return { met: false, detail: `${plural(scheduled, 'approved campaign action')} scheduled; the campaign launches when the first one runs.` };
+    return { met: false, detail: 'Have Campaign prepare the campaign, then approve one of its actions.' };
+  },
 });
 
 export type ExitCriterionId = keyof typeof EXIT_CRITERIA;

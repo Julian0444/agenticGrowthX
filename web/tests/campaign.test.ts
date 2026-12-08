@@ -9,10 +9,12 @@ import type { ResearchBrief } from '../lib/contracts/event-gtm';
 import { dispatchClaimedTask } from '../lib/server/agents/dispatcher';
 import type { AnthropicMessage, AnthropicModelClient, AnthropicResponse } from '../lib/server/agents/model-client';
 import { getRoleDefinition } from '../lib/server/agents/roles';
-import { listApprovals } from '../lib/server/approvals/store';
+import { decideApproval, listApprovals } from '../lib/server/approvals/store';
 import { buildCalendar, confirmedFacts, copyProblems, datesInText, type ConfirmedFacts } from '../lib/server/campaigns/facts';
 import { listCampaigns } from '../lib/server/campaigns/store';
-import { ensurePlaybooks, PLAYBOOKS } from '../lib/server/pipeline/playbooks';
+import { providersFor } from '../lib/server/executor/api';
+import { executeDueApprovals } from '../lib/server/executor/executor';
+import { advanceProjectStage, ensurePlaybooks, PLAYBOOKS, projectStageProgress } from '../lib/server/pipeline/playbooks';
 import {
   claimNextTask, completeAgentTask, createDraft, createGuestSession, createOpportunity, createProject, createRun, readWorkspaceSnapshot, saveBrief, updateDraft,
 } from '../lib/server/workspace/repository';
@@ -174,4 +176,33 @@ test('a host project campaign gets a dated calendar, and copy with an unconfirme
   const events = readWorkspaceSnapshot(workspaceId).events.filter(item => item.kind.startsWith('campaign.'));
   assert.deepEqual(events.map(item => item.kind), ['campaign.planned', 'campaign.assets_drafted']);
   assert.ok(events.every(item => /Nothing is posted/.test(item.message)));
+});
+
+test('Promote is done once an approved campaign action has run, and a simulated run counts', async (t) => {
+  const { workspaceId, project, opportunity } = setup(t);
+  const proposed = createDraft(workspaceId, opportunity.id, draft(), 'producer');
+  updateDraft(workspaceId, proposed.id, 1, draft(), 'user');
+  const launched = () => projectStageProgress(workspaceId, project.id).criteria.find(item => item.id === 'campaign_launched')!;
+  assert.match(launched().detail, /Have Campaign prepare the campaign/);
+
+  await runCampaign(workspaceId, project.id, 'launch', [
+    [toolCall('plan', 'planCampaign', { opportunityId: opportunity.id, name: 'Builders Dinner launch', channels: ['linkedin'] })],
+    [toolCall('copy', 'draftAsset', { slot: 'linkedin:announce', title: 'Builders Dinner · Nov 20', subject: null, body: 'We are hosting 40 people shipping AI agents for dinner on November 20 at Pier 27.', cta: 'Request an invite' })],
+    [toolCall('approve', 'requestApproval', { slot: 'linkedin:announce' })],
+  ]);
+  const [approval] = listApprovals(workspaceId, { projectId: project.id });
+  assert.equal(launched().met, false, 'asking for approval launches nothing');
+  assert.match(launched().detail, /1 campaign action waiting for your approval/);
+  assert.throws(() => advanceProjectStage(workspaceId, project.id, { toStage: 'learn' }));
+
+  decideApproval(workspaceId, approval.id, { decision: 'approved', decidedBy: 'guest:user_1' }, NOW());
+  assert.equal(launched().met, false, 'an approved post waits for its calendar date');
+  assert.match(launched().detail, /1 approved campaign action scheduled/);
+
+  // Course mode providers: the post becomes a copy-ready reminder and nothing is published.
+  const [ran] = await executeDueApprovals(workspaceId, { providers: providersFor(workspaceId, {}), now: () => new Date('2026-10-23T16:00:01.000Z') });
+  assert.equal(ran.result.outcome, 'executed');
+  assert.equal(launched().met, true);
+  assert.match(launched().detail, /1 approved campaign action ran/);
+  assert.equal(advanceProjectStage(workspaceId, project.id, { toStage: 'learn' }).project.stage, 'learn');
 });

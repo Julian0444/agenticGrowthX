@@ -68,7 +68,7 @@ function task(overrides: Partial<AgentTask>): AgentTask {
 function projectState(stage: string, overrides: Partial<ProjectState> = {}): ProjectState {
   return {
     project: { id: 'project_1', playbookId: SPONSOR_PLAYBOOK.id, stage, goal: 'Sponsor 3 AI infra events', budget: { amount: 15000, currency: 'USD' }, status: 'active', createdAt: timestamp, updatedAt: timestamp },
-    playbook: SPONSOR_PLAYBOOK, stageEnteredAt: timestamp, brief, runs: [], tasks: [], opportunities: [], drafts: [], ...overrides,
+    playbook: SPONSOR_PLAYBOOK, stageEnteredAt: timestamp, brief, runs: [], tasks: [], opportunities: [], drafts: [], campaignActions: [], ...overrides,
   };
 }
 
