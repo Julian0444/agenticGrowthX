@@ -188,6 +188,9 @@ test('a changed date wakes the Lead on dependent projects, once, without overwri
   const dependent = project(workspaceId);
   const unrelated = project(workspaceId);
   const paused = project(workspaceId);
+  // A project is due its first sweep from the moment it is created. The ticks below are fixed dates, so the
+  // projects get a fixed creation time too; with the real clock this test stopped passing on 2026-12-08.
+  database().prepare('UPDATE projects SET created_at = ? WHERE workspace_id = ?').run('2026-12-01T12:00:00.000Z', workspaceId);
   const event = seedEvent(workspaceId, '2026-12-01T12:00:00.000Z');
   linkProjectEvent(workspaceId, dependent.id, event.id);
   linkProjectEvent(workspaceId, dependent.id, event.id);
