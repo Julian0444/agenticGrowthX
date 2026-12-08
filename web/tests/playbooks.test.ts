@@ -147,8 +147,10 @@ test('host_concept_planned needs the owned concept to be planned', () => {
   assert.equal(met('host_concept_planned', state({ opportunities: [opportunity({ action: 'sponsor', state: 'planned' })] })), false);
 });
 
-test('outreach_prepared needs a finished Partnerships task with a draft or an interpreted reply', () => {
-  const drafted = task({ assignedRole: 'partnerships', result: { toolCalls: { outreachDrafts: [{ subject: 'Hello' }], replySummaries: [] } } });
+test('outreach_prepared needs a finished Partnerships task with a draft to a contact or an interpreted reply', () => {
+  const drafted = task({ assignedRole: 'partnerships', result: { toolCalls: { outreachDrafts: [{ subject: 'Hello', to: 'sponsors@example.org' }], replySummaries: [] } } });
+  const privateOnly = task({ assignedRole: 'partnerships', result: { toolCalls: { outreachDrafts: [{ subject: 'Hello' }], replySummaries: [] } } });
+  assert.equal(met('outreach_prepared', state({ tasks: [privateOnly] })), false);
   const interpreted = task({ assignedRole: 'partnerships', result: { toolCalls: { outreachDrafts: [], replySummaries: [{ messageId: 'm1' }] } } });
   assert.equal(met('outreach_prepared', state({ tasks: [drafted] })), true);
   assert.equal(met('outreach_prepared', state({ tasks: [interpreted] })), true);

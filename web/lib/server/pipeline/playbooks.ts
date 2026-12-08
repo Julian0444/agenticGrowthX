@@ -85,11 +85,12 @@ export const EXIT_CRITERIA = defineCriteria({
 
   outreach_prepared: state => {
     const prepared = succeededTasks(state, 'partnerships')
-      .some(task => toolCallList(task.result, 'outreachDrafts').length > 0 || toolCallList(task.result, 'replySummaries').length > 0);
+      // A private draft without a recipient is not outreach yet: it needs a saved contact and an approval request.
+      .some(task => toolCallList(task.result, 'outreachDrafts').some(draft => typeof draft === 'object' && draft !== null && typeof (draft as { to?: unknown }).to === 'string') || toolCallList(task.result, 'replySummaries').length > 0);
     // Drafted, not sent: nothing leaves the app until approvals and the executor exist.
     return prepared
       ? { met: true, detail: 'Outreach is drafted or a reply is interpreted for this project.' }
-      : { met: false, detail: 'Draft outreach or interpret an organizer reply for this project.' };
+      : { met: false, detail: 'Draft outreach to a saved organizer contact (it waits for your approval) or interpret an organizer reply.' };
   },
 
   concept_drafted: state => {

@@ -43,6 +43,8 @@ test('role inboxes on the organizer’s own site rank above named people and pro
   assert.ok(ranked.findIndex(item => item.address === 'jane.doe@aiinfra.example.org') < ranked.findIndex(item => item.address === 'john.smith@aiinfra.example.org'), 'a sourced person beats a guess');
   assert.equal(isRoleInbox('partnerships@x.org'), true);
   assert.equal(isRoleInbox('maria@x.org'), false);
+  for (const shared of ['sales@aicouncil.com', 'secretary@aistackconference.com', 'organizers@x.org', 'sponsorships2027@x.org']) assert.equal(isRoleInbox(shared), true, shared);
+  for (const person of ['sam.lee@x.org', 'hiro@x.org']) assert.equal(isRoleInbox(person), false, person);
 });
 
 test('Prospector has search, fetch and contact tools only, and version 4 playbooks allow it in Engage', () => {
