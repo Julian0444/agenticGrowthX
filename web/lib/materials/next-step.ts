@@ -120,5 +120,5 @@ export function nextStep(materials: ProjectMaterials, workflow: WorkflowView): N
   if (open > 0) {
     return make(4, 'waiting', `${plural(open, 'question')} left for you`, 'Reviewers disagree, or a choice is still open. The agents won’t pick a side: settle each one below.', { kind: 'decide' });
   }
-  return make(4, 'done', 'The brief is ready', 'Every change cites its comments and the Review agent passed it. Hand it to whoever edits the draft.', { kind: 'none' });
+  return make(4, 'done', 'The brief is ready', 'Every change cites its comments and the Review agent passed it. June and Ari read this brief before they draft the invitation and outreach: they apply its changes and leave anything still open undecided.', { kind: 'none' });
 }
