@@ -286,6 +286,38 @@ test('a revocation that lands during execution leaves the result unapplied', asy
   assert.equal(listMaterials(workspaceId, projectId).conflicts.length, 0, 'the staged conflict is not saved either');
 });
 
+test('a revocation that lands while Review runs sets the brief aside instead of passing it', async (t) => {
+  const { workspaceId, projectId } = setup(t);
+  await processRun(workspaceId, enqueueRun(workspaceId, projectId, { kind: 'analyze', configuration: 'full' }).id, { client: new CourseStubClient() });
+  const version = approvePattern(workspaceId, listPatterns(workspaceId, projectId)[0].id, { actor: 'guest:user_1' });
+  enable(workspaceId, version.id, projectId, 'guest:user_1');
+  const queued = enqueueRun(workspaceId, projectId, { kind: 'consolidate', configuration: 'full', instructionVersionId: version.id });
+  const ids = listMaterials(workspaceId, projectId).comments.filter(item => item.campaignLabel === null).map(item => item.id);
+  const client = new ScriptedClient(tools => {
+    if (!tools.includes('finishReview')) return brief([{ change: 'Venue line', commentIds: [ids[2]] }]);
+    transition(workspaceId, version.id, 'revoke', 'guest:user_1');
+    return noFindings;
+  });
+  const run = await processRun(workspaceId, queued.id, { client });
+  assert.equal(run.status, 'failed');
+  assert.match(run.detail ?? '', /Stale result, not applied: The instruction is revoked/);
+  assert.deepEqual(briefsForRun(workspaceId, run.id).map(item => item.outputStatus), ['superseded'], 'the reviewed brief is not PASSED');
+  assert.equal(revisionBriefHandoff(workspaceId, projectId).available, false, 'nothing is handed to the agents that write invitations');
+});
+
+test('a Review agent that calls no tool does not pass the brief on the automated checks alone', async (t) => {
+  const { workspaceId, projectId, current } = setup(t);
+  const prose: AnthropicResponse = { id: 'r', type: 'message', role: 'assistant', model: 'scripted', content: [{ type: 'text', text: 'The brief looks fine to me.' }], stop_reason: 'end_turn' };
+  const client = new ScriptedClient(tools => tools.includes('finishReview') ? prose : brief([{ change: 'Shorten the intro', commentIds: [current[0].id] }]));
+  const run = await processRun(workspaceId, enqueueRun(workspaceId, projectId, { kind: 'consolidate', configuration: 'team' }).id, { client });
+  assert.equal(run.status, 'done');
+  assert.match(run.detail ?? '', /Review agent did not complete its review/);
+  const [written] = briefsForRun(workspaceId, run.id);
+  assert.equal(written.outputStatus, 'needs_human_review');
+  assert.ok(written.findings.some(item => item.foundBy === 'check' && item.severity === 'blocking' && /did not complete its review/.test(item.problem) && /no_tool_call/.test(item.evidence)));
+  assert.equal(client.calls.filter(call => call.tools.includes('submitRevisionBrief')).length, 1, 'an unreviewed brief is not sent back for correction');
+});
+
 test('blocking findings get at most two corrections, then the brief needs a person', async (t) => {
   const { workspaceId, projectId } = setup(t);
   const client = new ScriptedClient(tools => tools.includes('finishReview') ? noFindings : brief([{ change: 'Invented change', commentIds: ['comment_missing'] }]));

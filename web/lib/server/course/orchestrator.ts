@@ -198,10 +198,11 @@ async function consolidationAttempt(workspaceId: string, projectId: string, runI
   return { brief: result.brief, conflicts, patterns, stopReason: loop.stopReason };
 }
 
-async function review(workspaceId: string, projectId: string, runId: string, content: RevisionBriefContent, checks: StagedFinding[], options: RunOptions): Promise<StagedFinding[]> {
+/** The Review agent's findings, and whether it finished: a review that stops without `finishReview` has not cleared the brief. */
+async function review(workspaceId: string, projectId: string, runId: string, content: RevisionBriefContent, checks: StagedFinding[], options: RunOptions): Promise<{ findings: StagedFinding[]; stopReason: string }> {
   const materials = listMaterials(workspaceId, projectId);
   const staged: StagedFinding[] = [];
-  await runAgentLoop({
+  const loop = await runAgentLoop({
     client: instrumented(options.client, { workspaceId, projectId, runId, agent: 'review_agent' }),
     system: REVIEW_PROMPT,
     task: 'Review this revision brief.',
@@ -210,7 +211,24 @@ async function review(workspaceId: string, projectId: string, runId: string, con
     finishTool: 'finishReview',
     budget: options.budget ?? DEFAULT_BUDGET,
   });
-  return staged;
+  return { findings: staged, stopReason: loop.stopReason };
+}
+
+/**
+ * Record the review and, in the same transaction, re-check the instruction: a person may have revoked or
+ * disabled it while Review ran. A brief written under an instruction that no longer runs is set aside, not applied.
+ */
+function commitReview(workspaceId: string, projectId: string, briefId: string, instructionVersionId: string | null, findings: StagedFinding[], at: string): string | null {
+  return withTransaction(() => {
+    insertFindings(workspaceId, projectId, briefId, 'review_agent', findings, at);
+    if (!instructionVersionId) return null;
+    try { authorizeExecution(workspaceId, instructionVersionId, projectId); return null; }
+    catch (error) {
+      if (!(error instanceof InstructionError)) throw error;
+      setStatus(briefId, 'superseded', at);
+      return error.message;
+    }
+  });
 }
 
 /** Commit one attempt atomically: re-check authorization, save agent-raised conflicts, the brief, and the automated check findings. */
@@ -274,9 +292,17 @@ async function runConsolidation(workspaceId: string, run: CourseRun, options: Ru
       return `Single agent wrote the brief; ${committed.checks.length} automated finding(s), no Review agent in this configuration.`;
     }
     const reviewed = await review(workspaceId, run.projectId, run.id, committed.content, committed.checks, options);
-    insertFindings(workspaceId, run.projectId, committed.briefId, 'review_agent', reviewed, clock());
-    const all = [...committed.checks, ...reviewed];
+    const stale = commitReview(workspaceId, run.projectId, committed.briefId, instructionVersionId, reviewed.findings, clock());
+    if (stale) throw new CourseRunError(`Stale result, not applied: ${stale} The brief written under it was set aside.`);
+    const all = [...committed.checks, ...reviewed.findings];
     if (!all.some(item => item.severity === 'blocking')) {
+      // The automated checks alone do not pass a brief: the Review agent has to finish its review.
+      if (reviewed.stopReason !== 'finished') {
+        const at = clock();
+        insertFindings(workspaceId, run.projectId, committed.briefId, 'check', [{ severity: 'blocking', problem: 'The Review agent did not complete its review, so only the automated checks ran.', evidence: `The review stopped without finishReview (${reviewed.stopReason}).` }], at);
+        setStatus(committed.briefId, 'needs_human_review', at);
+        return 'The Review agent did not complete its review; a person needs to review the brief.';
+      }
       setStatus(committed.briefId, 'PASSED', clock());
       return `PASSED after ${attempt - 1} correction(s).`;
     }

@@ -52,6 +52,8 @@ The orchestrator is plain code, not an agent. It runs the agents in order, saves
 
 8 frozen cases (checksummed) × 3 configurations × 3 runs on `anthropic/claude-haiku-5-5`, each in a fresh database, with the same clock and tool budget.
 
+> These numbers were measured before the orchestrator was changed to fail closed in two cases: a brief no longer passes when the Review agent stops without finishing its review, and a brief is set aside when its instruction is revoked or disabled while Review runs. The evaluation was not re-run after that change.
+
 - **single:** one agent does everything; checks run but there is no Review agent.
 - **team:** a Workflow agent and a Review agent, with a default instruction.
 - **full:** team plus the instruction the Workflow agent learned from history, approved by a person.
