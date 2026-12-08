@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { ACTION_ROLE, actionsFor, type EventActionId } from '@/lib/contracts/event-actions';
+import { ACTION_ROLE, actionsFor, eventKindLabel, type EventActionId } from '@/lib/contracts/event-actions';
 import { formatEventDates, MatchBadge, originLabel } from '@/components/taste/event-card';
 import { EventResultsView } from '@/components/taste/event-results';
 import type { EventFacts } from '@/lib/events/event-facts';
@@ -126,7 +126,7 @@ export function TeamDetails({ opportunity, draft, brand, previewUrl, outreach, o
   const cover = fields?.coverImageUrl || (opportunity.action === 'host' ? brand?.imagery?.[0]?.url : undefined);
   return <div className="tg-event-sheet"><div className="tg-event-sheet-body tg-event-sheet-flush">
     {cover && <div className="tg-live-cover"><img src={cover} alt="Company artwork"/>{brand?.logoUrl && <span><img src={brand.logoUrl} alt={brand.name}/></span>}</div>}
-    <div className="tg-detail-heading"><span className="tg-overline">{fields ? 'Event draft' : 'Sponsorship opportunity'}</span><h2>{fields?.title ?? opportunity.title}</h2>{fields?.format && <p>{fields.format}</p>}</div>
+    <div className="tg-detail-heading"><span className="tg-overline">{eventKindLabel(opportunity.action, Boolean(fields))}</span><h2>{fields?.title ?? opportunity.title}</h2>{fields?.format && <p>{fields.format}</p>}</div>
     <div className="tg-detail-tabs">{(fields ? ['Concept', 'Experience', 'Share'] : ['Concept', 'Share']).map(tab => <button key={tab} aria-pressed={section === tab} onClick={() => setSection(tab)}>{tab}</button>)}</div>
     <div className="tg-detail-body">
       {status && <p className="tg-inline-status" role="status">{status}</p>}

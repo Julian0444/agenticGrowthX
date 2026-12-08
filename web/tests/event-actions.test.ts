@@ -11,7 +11,7 @@ import { recordObservation } from '../lib/server/discovery/store';
 import { listCampaigns } from '../lib/server/campaigns/store';
 import { readEventResults } from '../lib/server/pipeline/event-results';
 import type { ResearchBrief } from '../lib/contracts/event-gtm';
-import { isEventAction } from '../lib/contracts/event-actions';
+import { eventKindLabel, isEventAction } from '../lib/contracts/event-actions';
 import { startEventAction } from '../lib/server/pipeline/event-actions';
 import { ensurePlaybooks } from '../lib/server/pipeline/playbooks';
 import { claimNextTask, completeAgentTask, createGuestSession, createProject, ensureDiscoveredOpportunity, saveBrief } from '../lib/server/workspace/repository';
@@ -105,4 +105,14 @@ test('a found event can be promoted, dated from its organizer\'s page', async (t
   assert.deepEqual(panel.campaigns.map(item => ({ name: item.name, date: item.eventDate })), [{ name: 'Meet us at fnIRL', date: '2027-05-04' }]);
   assert.ok(panel.campaigns[0].slots.length > 0);
   assert.equal(database().prepare(`SELECT count(*) AS n FROM tasks WHERE workspace_id = ? AND assigned_role = 'lead' AND status = 'queued'`).get(workspaceId)!.n, 0);
+});
+
+test('an event is labeled by what it is, not by whether it has a draft', () => {
+  assert.equal(eventKindLabel('host', false), 'Your event · no draft yet', 'an owned event without a draft is not a sponsorship');
+  assert.equal(eventKindLabel('host', true), 'Event draft');
+  assert.equal(eventKindLabel('sponsor', false), 'Sponsorship opportunity');
+  assert.equal(eventKindLabel('sponsor', true), 'Sponsorship opportunity');
+  assert.equal(eventKindLabel('attend', false), 'Event to attend');
+  assert.equal(eventKindLabel('speak', false), 'Speaking opportunity');
+  assert.equal(eventKindLabel('research', false), 'Event to research');
 });

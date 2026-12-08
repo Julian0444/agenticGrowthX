@@ -23,3 +23,12 @@ export const ACTION_ROLE: Record<EventActionId, 'web_scout' | 'qualifier' | 'pro
 };
 
 export const isEventAction = (value: unknown): value is EventActionId => EVENT_ACTIONS.some(item => item.id === value);
+
+/** The heading over an event's detail: what the event is to the company, and whether its draft exists yet. */
+export function eventKindLabel(action: string, hasDraft: boolean): string {
+  if (action === 'host') return hasDraft ? 'Event draft' : 'Your event · no draft yet';
+  if (action === 'sponsor') return 'Sponsorship opportunity';
+  if (action === 'speak') return 'Speaking opportunity';
+  if (action === 'attend') return 'Event to attend';
+  return 'Event to research';
+}
