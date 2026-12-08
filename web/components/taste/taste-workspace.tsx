@@ -96,6 +96,11 @@ export function TasteWorkspace() {
   const remoteOutput = teamOutput(team.workspace, selectedRemote?.id);
   // What each agent is doing; clicking one opens what it is working on.
   const activity = useAgentActivity(Boolean(team.workspace));
+  // Agents also start work on their own (a stage change, an approval, a schedule). When they are busy and
+  // this screen is not following a run, pick up the active one so the plan and the stage stay current.
+  const agentsBusy = activity.active.length > 0;
+  const followTeam = team.follow;
+  useEffect(() => { if (agentsBusy && !team.running) void followTeam().catch(() => undefined); }, [agentsBusy, team.running, followTeam]);
   function openActivity(item: AgentActivityItem | null) {
     if (!item) { setShowTeam(true); return; }
     if (item.status === 'waiting_input') { setShowTeam(true); return; }

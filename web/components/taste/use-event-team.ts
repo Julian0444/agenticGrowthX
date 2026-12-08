@@ -12,6 +12,8 @@ async function api<T>(url: string, body?: unknown, method?: string): Promise<T> 
   if (!response.ok) throw new Error(data.error || 'The event team could not complete that request.');
   return data as T;
 }
+const activeRunOf = (snapshot: WorkspaceSnapshot) => snapshot.runs.find(run => run.status === 'queued' || run.status === 'running');
+
 export function useEventTeam() {
   const [workspace, setWorkspace] = useState<WorkspaceSnapshot | null>(null);
   const [brand, setBrand] = useState<CompanyBrand | null>(null);
@@ -32,7 +34,7 @@ export function useEventTeam() {
     let cancelled = false;
     void ensure().then(async () => {
       const [snapshot, branding] = await Promise.all([api<WorkspaceSnapshot>('/api/workspace'), api<{ brand: CompanyBrand | null; configured?: boolean }>('/api/brand')]);
-      if (!cancelled) { brandLookup.current = branding.configured !== false; setBrandLookupOff(branding.configured === false); setWorkspace(snapshot); setBrand(branding.brand); const current = snapshot.runs.find(run => ['queued', 'running'].includes(run.status)); if (current) { activeRun.current = current.id; setRunning(true); } }
+      if (!cancelled) { brandLookup.current = branding.configured !== false; setBrandLookupOff(branding.configured === false); setWorkspace(snapshot); setBrand(branding.brand); const current = activeRunOf(snapshot); if (current) { activeRun.current = current.id; setRunning(true); } }
     }).catch(error => { if (!cancelled) setError(error.message); });
     return () => { cancelled = true; };
   }, [ensure]);
@@ -74,6 +76,11 @@ export function useEventTeam() {
     const result = await api<{ run: { id: string } }>('/api/runs', { action, opportunityId, projectId: projectId ?? undefined, idempotencyKey: crypto.randomUUID() });
     activeRun.current = result.run.id; setRunning(true); setError(''); setAnswer('');
   }, [ensure, refresh]);
+  /** Follow whatever run is active now. A stage change, an approval or a schedule can start one without the user. */
+  const follow = useCallback(async () => {
+    const current = activeRunOf(await refresh());
+    if (current) { activeRun.current = current.id; setRunning(true); }
+  }, [refresh]);
   async function retryRun() {
     const run = workspace?.runs.find(item => item.status === 'failed');
     if (!run) return;
@@ -96,12 +103,14 @@ export function useEventTeam() {
         setWorkspace(snapshot);
         const run = snapshot.runs.find(item => item.id === activeRun.current);
         if (run && ['succeeded', 'failed', 'waiting_input'].includes(run.status)) {
-          setRunning(false);
-          if (run.status === 'failed') { setError(run.error || 'The event team could not finish. You can retry.'); return; }
+          if (run.status === 'failed') { setRunning(false); setError(run.error || 'The event team could not finish. You can retry.'); return; }
           const completed = snapshot.tasks.filter(task => task.runId === run.id && task.status === 'succeeded');
           const final = completed[0];
           const result = final?.result as { summary?: string; outcome?: { summary?: string } } | null;
           setAnswer(result?.summary ?? result?.outcome?.summary ?? 'Your event plan has been updated.');
+          // A stage change continues the work in a new run: follow it, or the plan on screen goes stale.
+          const next = run.status === 'succeeded' ? activeRunOf(snapshot) : undefined;
+          if (next) activeRun.current = next.id; else setRunning(false);
         }
       } catch { if (!cancelled) { disconnected = true; setError('Reconnecting to your team… Your work continues in the background.'); } }
       finally { fetching = false; }
@@ -112,5 +121,5 @@ export function useEventTeam() {
     await api(`/api/drafts/${record.id}`, { expectedVersion: record.version, fields }, 'PATCH');
     await refresh();
   }
-  return { workspace, brand, brandLookupOff, error, running, answer, extractBrand, saveBrief, saveRecord, askTeam, runEventAction, retryRun, refresh, clearAnswer: () => setAnswer(''), clearError: () => setError('') };
+  return { workspace, brand, brandLookupOff, error, running, answer, extractBrand, saveBrief, saveRecord, askTeam, runEventAction, retryRun, refresh, follow, clearAnswer: () => setAnswer(''), clearError: () => setError('') };
 }
