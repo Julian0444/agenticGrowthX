@@ -60,8 +60,9 @@ export class AgentModelRequestError extends Error {
 
 const DEFAULT_TIMEOUT_MS = 120_000;
 const MAX_TIMEOUT_MS = 120_000;
-const DEFAULT_MAX_TOKENS = 1_400;
-const MAX_MAX_TOKENS = 2_400;
+// Room for reasoning plus a full tool call: a Lead decision with several tasks easily passes 1,400 tokens.
+const DEFAULT_MAX_TOKENS = 8_000;
+const MAX_MAX_TOKENS = 16_000;
 
 function boundedInteger(value: number | undefined, fallback: number, max: number): number {
   if (!Number.isFinite(value)) return fallback;
