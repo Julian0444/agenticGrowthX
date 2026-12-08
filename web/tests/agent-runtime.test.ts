@@ -588,18 +588,35 @@ test('without a project, the Scout handoff Producer stages is not replaced by a 
   assert.deepEqual(completion.nextTasks?.map(task => task.assignedRole), ['scout'], 'the plan goes on to event research');
 });
 
-test('without a project, a Producer that stages nothing gets a Lead review that still owes the research', async () => {
-  const leased = { ...claim('producer', ownedConcept.id), opportunity: ownedConcept, opportunities: [ownedConcept] };
+async function draftOwnedConcept(leased: Parameters<typeof dispatchClaimedTask>[0]): Promise<StagedFollowUp[]> {
   const captures = { completed: [] as unknown[] };
   const client = scriptedClient([
     response([toolUse('draft', 'proposeDraftRevision', ownedDraft)]),
     response([toolUse('done', 'completeTask', { ...finalInput, nextRecommendedAction: 'produce' })]),
   ]);
   await dispatchClaimedTask(leased, { repository: repositoryStub(captures), client });
-  const [review] = (captures.completed[0] as { nextTasks: StagedFollowUp[] }).nextTasks;
-  assert.equal(review.assignedRole, 'lead');
-  assert.match(review.objective, /no Scout has researched them yet, assign Scout once/);
-  assert.doesNotMatch(review.objective, /stage exit criteria|promotion/, 'there is no project stage to advance');
+  return (captures.completed[0] as { nextTasks: StagedFollowUp[] }).nextTasks;
+}
+
+test('a plan from a new brief goes on to Scout after the draft, whether or not Producer asks for it', async (t) => {
+  const previous = process.env.SEARCH_PROVIDER;
+  delete process.env.SEARCH_PROVIDER;
+  t.after(() => { if (previous !== undefined) process.env.SEARCH_PROVIDER = previous; });
+  const [next] = await draftOwnedConcept({ ...claim('producer', ownedConcept.id), opportunity: ownedConcept, opportunities: [ownedConcept] });
+  assert.equal(next.assignedRole, 'scout', 'with no web search configured, the research catalog is searched');
+  assert.match(next.objective, /Research existing events that fit the brief/);
+});
+
+test('a draft for a concept the plan already had, or a plan that already has found events, goes back to Lead', async () => {
+  const older = { ...ownedConcept, createdAt: '2026-09-20T12:00:00.000Z', updatedAt: '2026-09-20T12:00:00.000Z' };
+  const [developed] = await draftOwnedConcept({ ...claim('producer', older.id), opportunity: older, opportunities: [older] });
+  assert.equal(developed.assignedRole, 'lead');
+  assert.match(developed.objective, /tell the user what is ready/);
+  assert.doesNotMatch(developed.objective, /stage exit criteria|promotion/, 'there is no project stage to advance');
+
+  const found: WorkspaceOpportunity = { ...ownedConcept, id: 'opp_found', catalogEventId: 'evt_1', title: 'Infra Summit', action: 'sponsor', state: 'needs_review', evidenceIds: ['evt_1'] };
+  const [reviewed] = await draftOwnedConcept({ ...claim('producer', ownedConcept.id), opportunity: ownedConcept, opportunities: [ownedConcept, found] });
+  assert.equal(reviewed.assignedRole, 'lead');
 });
 
 test('with no brand look-up configured, agents are told so instead of being asked to wait for a brand', async (t) => {

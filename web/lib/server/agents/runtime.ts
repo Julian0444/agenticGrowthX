@@ -1488,6 +1488,18 @@ function webSearchConfigured(): boolean {
   try { return Boolean(searchProviderFromEnv()); } catch { return false; }
 }
 
+/**
+ * True for a plan that has an owned concept and nothing else: the concept was proposed in this run, no Scout has
+ * researched in it, and the workspace has no found event yet. Outside a project only.
+ */
+function owesEventResearch(context: ClaimedAgentTask, limits: TaskLimits): boolean {
+  if (limits.scope !== 'run' || limits.scoutPassesUsed >= limits.maxScoutPasses) return false;
+  if (context.tasks.some(task => isScoutRole(task.assignedRole) && task.status !== 'failed' && task.status !== 'cancelled')) return false;
+  const concept = context.opportunity;
+  if (!concept || concept.action !== 'host' || concept.createdAt < context.run.createdAt) return false;
+  return !context.opportunities.some(item => item.action !== 'host');
+}
+
 function ensureRoleFollowup(context: ClaimedAgentTask, state: StagedState): void {
   // Work the user started on one event from its panel reports back to them; no Lead review is queued.
   if (context.task.inputRefs.includes(EVENT_ACTION_REF)) return;
@@ -1510,17 +1522,24 @@ function ensureRoleFollowup(context: ClaimedAgentTask, state: StagedState): void
       objective: 'Review the campaign calendar and drafted assets, check that they match the confirmed event details, and tell the user what waits for approval.',
     });
   }
-  // Without a project, Producer hands an initial plan on to Scout, and Scout's own follow-up brings Lead back.
-  // Replacing that handoff with a review would end the run before any event research.
+  // Without a project, a plan from a new brief goes Lead, Producer, Scout, Lead: Scout's own follow-up brings
+  // Lead back. Code makes that handoff, so the plan does not end before any event research.
   const handsOffToScout = limits.scope === 'run' && state.nextTasks.some(task => isScoutRole(task.assignedRole));
   if (context.task.assignedRole === 'producer' && state.draftRevision && !handsOffToScout) {
     if (state.nextTasks.length >= limits.maxFollowUps) state.nextTasks.pop();
-    state.nextTasks.push({
-      assignedRole: 'lead', opportunityId: state.draftRevision.opportunityId, opportunityCreateIndex: null, inputRefs: [`brief:${context.briefVersion}`],
-      objective: limits.scope === 'stage'
-        ? 'Review the concept Producer drafted, check it against the confirmed event details and the stage exit criteria, and decide whether to move on to promotion.'
-        : 'Review the concept Producer drafted against the brief and tell the user what is ready and what they still need to confirm. If the request that started this run also asked for existing events or a sponsorship approach and no Scout has researched them yet, assign Scout once.',
-    });
+    if (owesEventResearch(context, limits)) {
+      state.nextTasks.push({
+        assignedRole: webSearchConfigured() ? 'web_scout' : 'scout', opportunityId: null, opportunityCreateIndex: null, inputRefs: [`brief:${context.briefVersion}`],
+        objective: 'Research existing events that fit the brief: its audience, geography and dates. Save the strongest candidates with their evidence so the team can prepare one sponsorship approach. Keep unknown prices and dates unknown.',
+      });
+    } else {
+      state.nextTasks.push({
+        assignedRole: 'lead', opportunityId: state.draftRevision.opportunityId, opportunityCreateIndex: null, inputRefs: [`brief:${context.briefVersion}`],
+        objective: limits.scope === 'stage'
+          ? 'Review the concept Producer drafted, check it against the confirmed event details and the stage exit criteria, and decide whether to move on to promotion.'
+          : 'Review the concept Producer drafted against the brief and tell the user what is ready and what they still need to confirm.',
+      });
+    }
   }
   if (context.task.assignedRole === 'prospector' && state.contacts.length > 0) {
     if (state.nextTasks.length >= limits.maxFollowUps) state.nextTasks.pop();
