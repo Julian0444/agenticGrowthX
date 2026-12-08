@@ -21,6 +21,7 @@ import {
   signInWithDemoEmail,
 } from '../lib/server/workspace/repository';
 import { DEMO_SESSION_COOKIE, crossOrigin } from '../lib/server/workspace/session';
+import { searchEvents } from '../lib/server/dataset-repository';
 
 const brief: ResearchBrief = {
   company: 'Acme', website: 'https://acme.example', objective: 'partnerships', audience: 'Developer teams',
@@ -158,4 +159,19 @@ test('writes from the page the browser opened are same-origin, and other sites a
   assert.equal(crossOrigin(from('not a url')), true);
   assert.equal((await postDemoLogin(from('http://127.0.0.1:3010'))).status, 200);
   assert.equal((await postDemoLogin(from('https://evil.example'))).status, 403);
+});
+
+test('the workspace shows what the catalog records for a saved event, and nothing for an owned one', async (t) => {
+  useTemporaryDatabase(t);
+  const session = createGuestSession();
+  saveBrief(session.workspaceId, brief, 0);
+  const [listed] = searchEvents({ q: '', from: '', to: '', country: '', city: '', scope: 'upcoming', sector: 'tech', page: 1, pageSize: 1 }, new Date('2026-09-28T12:00:00.000Z')).events;
+  createOpportunity(session.workspaceId, { title: listed.title, action: 'sponsor', catalogEventId: listed.id, state: 'needs_review', rationale: 'Found in the catalog.', evidenceIds: ['evidence'] });
+  createOpportunity(session.workspaceId, { title: 'Owned workshop', action: 'host', state: 'proposal', rationale: 'An owned event.', evidenceIds: ['brief:1'] });
+  const response = await getWorkspace(request('/api/workspace', session.token));
+  const snapshot = await response.json() as WorkspaceSnapshot;
+  const found = snapshot.opportunities.find(item => item.catalogEventId === listed.id)!;
+  assert.equal(found.event?.title, listed.title);
+  assert.equal(found.event?.startDate, listed.startDate, 'the date the catalog records is shown, not "unknown"');
+  assert.equal(snapshot.opportunities.find(item => item.action === 'host')?.event, null, 'an owned concept has no catalog record');
 });
