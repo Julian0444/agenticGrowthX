@@ -17,6 +17,7 @@ export function useEventTeam() {
   const [brand, setBrand] = useState<CompanyBrand | null>(null);
   // False once the server says brand look-up is off; then the website is never sent for extraction.
   const brandLookup = useRef(true);
+  const [brandLookupOff, setBrandLookupOff] = useState(false);
   const [error, setError] = useState('');
   const [running, setRunning] = useState(false);
   const [answer, setAnswer] = useState('');
@@ -31,7 +32,7 @@ export function useEventTeam() {
     let cancelled = false;
     void ensure().then(async () => {
       const [snapshot, branding] = await Promise.all([api<WorkspaceSnapshot>('/api/workspace'), api<{ brand: CompanyBrand | null; configured?: boolean }>('/api/brand')]);
-      if (!cancelled) { brandLookup.current = branding.configured !== false; setWorkspace(snapshot); setBrand(branding.brand); const current = snapshot.runs.find(run => ['queued', 'running'].includes(run.status)); if (current) { activeRun.current = current.id; setRunning(true); } }
+      if (!cancelled) { brandLookup.current = branding.configured !== false; setBrandLookupOff(branding.configured === false); setWorkspace(snapshot); setBrand(branding.brand); const current = snapshot.runs.find(run => ['queued', 'running'].includes(run.status)); if (current) { activeRun.current = current.id; setRunning(true); } }
     }).catch(error => { if (!cancelled) setError(error.message); });
     return () => { cancelled = true; };
   }, [ensure]);
@@ -45,7 +46,7 @@ export function useEventTeam() {
     await ensure();
     if (!brandLookup.current) return null;
     const result = await api<{ brand: CompanyBrand | null; configured?: boolean }>('/api/brand', { website });
-    if (result.configured === false) brandLookup.current = false;
+    if (result.configured === false) { brandLookup.current = false; setBrandLookupOff(true); }
     setBrand(result.brand);
     return result.brand;
   }, [ensure]);
@@ -111,5 +112,5 @@ export function useEventTeam() {
     await api(`/api/drafts/${record.id}`, { expectedVersion: record.version, fields }, 'PATCH');
     await refresh();
   }
-  return { workspace, brand, error, running, answer, extractBrand, saveBrief, saveRecord, askTeam, runEventAction, retryRun, refresh, clearAnswer: () => setAnswer(''), clearError: () => setError('') };
+  return { workspace, brand, brandLookupOff, error, running, answer, extractBrand, saveBrief, saveRecord, askTeam, runEventAction, retryRun, refresh, clearAnswer: () => setAnswer(''), clearError: () => setError('') };
 }

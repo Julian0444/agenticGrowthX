@@ -19,7 +19,7 @@ function modelStatus(workspace: WorkspaceSnapshot | null): string {
   return `${names[provider]} ${workspace?.modelConfigured ? 'connected' : 'unavailable'}`;
 }
 
-export function TeamActivity({ workspace, brand, onRetry, projectId = null }: { workspace: WorkspaceSnapshot | null; brand: CompanyBrand | null; onRetry: () => void; projectId?: string | null }) {
+export function TeamActivity({ workspace, brand, brandLookupOff = false, onRetry, projectId = null }: { workspace: WorkspaceSnapshot | null; brand: CompanyBrand | null; brandLookupOff?: boolean; onRetry: () => void; projectId?: string | null }) {
   const [scope, setScope] = useState<'project' | 'all'>('project');
   // With a project in focus, show that project's latest run and its whole timeline; otherwise the latest run.
   const byProject = Boolean(projectId) && scope === 'project';
@@ -46,7 +46,7 @@ export function TeamActivity({ workspace, brand, onRetry, projectId = null }: { 
         {task && <details className="tg-agent-work"><summary>{state === 'succeeded' ? 'View work' : 'Current task'}</summary><p>{result?.outcome?.summary ?? task.objective}</p>{typeof thread?.metadata.threadId === 'string' && <code>Brainbase · {thread.metadata.threadId}</code>}</details>}
       </section>;
     })}</div>
-    <div className="tg-connections"><span><i data-pending={workspace?.provider === 'anthropic' && !workspace.modelConfigured}/>{modelStatus(workspace)}</span><span><i data-pending={brand?.status !== 'completed'}/>Taste {brand?.status === 'completed' ? 'brand ready' : brand?.status === 'pending' ? 'reading brand' : 'waiting for website'}</span></div>
+    <div className="tg-connections"><span><i data-pending={workspace?.provider === 'anthropic' && !workspace.modelConfigured}/>{modelStatus(workspace)}</span><span><i data-pending={brand?.status !== 'completed'}/>{brandLookupOff && !brand ? 'Brand look-up off' : `Taste ${brand?.status === 'completed' ? 'brand ready' : brand?.status === 'pending' ? 'reading brand' : 'waiting for website'}`}</span></div>
     {latestRun?.status === 'failed' && <div className="tg-team-error"><p>{latestRun.error || 'A task could not finish.'}</p><button className="tg-primary" onClick={onRetry}>Try again</button></div>}
     {byProject && events.length === 0 && <p className="tg-team-history">No activity for this project yet.</p>}
     {events.length > 0 && <details className="tg-team-history" open={byProject}><summary>Activity</summary><div className="tg-team-timeline">{events.slice(byProject ? -30 : -12).reverse().map(event => <div key={event.id} data-kind={event.kind}><time>{new Date(event.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</time><p>{event.message}</p></div>)}</div></details>}
