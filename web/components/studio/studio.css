@@ -155,3 +155,9 @@
   .st-journey small { display: none; }
   .st-brief div { grid-template-columns: 1fr; }
 }
+
+/* Demo reset */
+.st-reset { background: none; border: 1px solid var(--st-line); border-radius: 6px; padding: 3px 9px; font-size: 12px; color: var(--st-muted); }
+.st-reset:hover:not(:disabled) { border-color: var(--st-faint); color: var(--st-ink); }
+.st-reset.is-danger { border-color: #e7b9b8; color: var(--st-bad); }
+.st-reset-confirm { display: inline-flex; gap: 6px; align-items: center; color: var(--st-ink); }

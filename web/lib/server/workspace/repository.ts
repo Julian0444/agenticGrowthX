@@ -675,7 +675,8 @@ export function completeAgentTask(input: CompleteAgentTaskInput): { task: AgentT
     if (resultJson.length > 64_000) throw new TypeError('Task result is too large.');
     const resultRefs = input.resultRefs ?? [];
     if (resultRefs.length > 40 || resultRefs.some((ref) => typeof ref !== 'string' || ref.length > 500)) throw new TypeError('Task result references are invalid.');
-    if ((input.events?.length ?? 0) > 20 || (input.nextTasks?.length ?? 0) > 20) throw new TypeError('A task may create at most 20 timeline events or follow-up tasks.');
+    // Web Scout logs each search, page and event it finds, so a full pass can pass 20 entries; follow-up tasks stay capped at 20.
+    if ((input.events?.length ?? 0) > 120 || (input.nextTasks?.length ?? 0) > 20) throw new TypeError('A task may create at most 120 timeline events and 20 follow-up tasks.');
     if (input.waitForUser) assertText(input.waitForUser.question, 'question', 600);
     // A stale result never waits on the user: its question is about an outdated brief.
     const waitsForUser = Boolean(input.waitForUser) && !stale;
@@ -1274,6 +1275,23 @@ function cancelProjectWork(workspaceId: string, projectId: string): number {
     WHERE workspace_id = ? AND project_id = ? AND status IN ('queued', 'running', 'waiting_input', 'waiting_approval')`).run(timestamp, workspaceId, projectId).changes);
   db().prepare(`UPDATE runs SET status = 'cancelled', updated_at = ? WHERE workspace_id = ? AND project_id = ? AND status IN ('queued', 'running', 'waiting_input')`).run(timestamp, workspaceId, projectId);
   return cancelled;
+}
+
+/**
+ * Demo reset: stop everything this workspace has going (pause its projects, which
+ * also stops scheduled sweeps, and cancel unfinished work) so nothing keeps
+ * spending model calls after the browser starts over with a new workspace.
+ */
+export function stopWorkspaceWork(workspaceId: string): { pausedProjects: number; cancelledTasks: number } {
+  requireWorkspace(workspaceId);
+  return withTransaction(() => {
+    const timestamp = now();
+    const pausedProjects = Number(db().prepare(`UPDATE projects SET status = 'paused', updated_at = ? WHERE workspace_id = ? AND status = 'active'`).run(timestamp, workspaceId).changes);
+    const cancelledTasks = Number(db().prepare(`UPDATE tasks SET status = 'cancelled', lease_owner = NULL, lease_until = NULL, updated_at = ?
+      WHERE workspace_id = ? AND status IN ('queued', 'running', 'waiting_input', 'waiting_approval')`).run(timestamp, workspaceId).changes);
+    db().prepare(`UPDATE runs SET status = 'cancelled', updated_at = ? WHERE workspace_id = ? AND status IN ('queued', 'running', 'waiting_input')`).run(timestamp, workspaceId);
+    return { pausedProjects, cancelledTasks };
+  });
 }
 
 export interface ProjectControlResult { project: Project; cancelledTasks: number; runId: string | null }

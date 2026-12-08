@@ -17,6 +17,7 @@ import { StudioOnboarding, type StudioSetup } from './studio-onboarding';
 import { Empty, FoundEvents, Outreach, RankedEvents, type RankedEvent } from './studio-steps';
 import { StudioTeam } from './studio-team';
 import '@/components/taste/taste-workspace.css';
+import '@/components/approvals/approvals.css';
 import './studio.css';
 
 // The guided workspace: one sponsor project as a six-step journey. The left
@@ -89,7 +90,7 @@ export function Studio() {
     setBusyLocal(true); setError('');
     try {
       void team.extractBrand(setup.brief.website).catch(() => undefined);
-      await team.saveBrief(setup.brief, { geography: `${setup.brief.city} and nearby cities`, constraints: SPONSOR_CONSTRAINTS });
+      await team.saveBrief(setup.brief, { geography: `${setup.brief.city} and nearby cities`, constraints: SPONSOR_CONSTRAINTS, topics: [setup.brief.preferences?.companyDescription, setup.brief.audience].filter(Boolean).join('; ') });
       const created = await projects.create({ kind: 'sponsor', goal: setup.goal, budget: { amount: setup.budget, currency: 'USD' } });
       await team.askTeam(START_PROJECT, undefined, created.project.id);
       setViewing(null);
@@ -121,6 +122,7 @@ export function Studio() {
       <div className="st-header-links">
         <span className="st-provider">{team.workspace.provider === 'stub' ? 'Test model: no real research' : 'Live agents'}</span>
         <Link href="/classic">Classic view</Link>
+        <ResetDemo />
       </div>
     </header>
 
@@ -181,4 +183,19 @@ export function Studio() {
       <StudioTeam active={active} recent={activity.recent} events={events} />
     </div>
   </div>;
+}
+
+/** Demo only: stop all work, forget this workspace and start over from the brief form. */
+function ResetDemo() {
+  const [state, setState] = useState<'idle' | 'confirm' | 'busy'>('idle');
+  async function reset() {
+    setState('busy');
+    try { await fetch('/api/demo/reset', { method: 'POST' }); } finally { window.location.assign('/'); }
+  }
+  if (state === 'idle') return <button type="button" className="st-reset" onClick={() => setState('confirm')}>Reset demo</button>;
+  return <span className="st-reset-confirm" role="group" aria-label="Reset demo">
+    Stop the team and start over?
+    <button type="button" className="st-reset is-danger" disabled={state === 'busy'} onClick={() => void reset()}>{state === 'busy' ? 'Resetting…' : 'Yes, reset'}</button>
+    <button type="button" className="st-reset" disabled={state === 'busy'} onClick={() => setState('idle')}>Cancel</button>
+  </span>;
 }
