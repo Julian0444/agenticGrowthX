@@ -140,6 +140,11 @@ export interface CompleteAgentTaskInput {
   /** A stage move the Lead staged; re-checked and applied in this transaction. */
   stageAdvance?: { projectId: string; toStage: string; expectedStage: string; criteria: ExitCriteriaRegistry };
   /**
+   * The exit criteria of the task's project. When a Lead decision itself completes the stage (for example by
+   * planning the owned concept), it could not also move the project, so one more Lead decision is queued.
+   */
+  stageCriteria?: ExitCriteriaRegistry;
+  /**
    * Further writes owned by other modules (for example discovered events), run
    * in this transaction after the task's own effects. Skipped for stale results.
    * Each may return timeline events to record for the run.
@@ -727,6 +732,9 @@ export function completeAgentTask(input: CompleteAgentTaskInput): { task: AgentT
         }
       }
       for (const effect of input.effects ?? []) for (const event of effect() ?? []) insertEvent(input.workspaceId, event, task.runId);
+      if (task.projectId && task.assignedRole === 'lead' && input.stageCriteria && !input.stageAdvance && !waitsForUser && !(input.nextTasks?.length)) {
+        queueStageReady(input.workspaceId, task.projectId, task.id, input.stageCriteria);
+      }
       if (waitsForUser) insertEvent(input.workspaceId, { runId: task.runId, opportunityId: task.opportunityId, role: task.assignedRole, kind: 'user.question', message: input.waitForUser!.question, metadata: { taskId: task.id, answered: false, options: (input.waitForUser!.options ?? []).slice(0, 4) } });
     }
     if (!stale) insertEvent(input.workspaceId, waitsForUser
@@ -1240,7 +1248,7 @@ export function listTriggers(workspaceId: string, projectId?: string): TriggerRe
  * the current brief (a task added to an older run would inherit its outdated
  * brief and be set aside as stale). Call inside a transaction.
  */
-function queueStageStart(workspaceId: string, projectId: string, stage: string, key: string, note = ''): { runId: string; task: AgentTask } {
+function queueStageStart(workspaceId: string, projectId: string, stage: string, key: string, note = '', objective?: string): { runId: string; task: AgentTask } {
   const database = db();
   const latestBrief = row<{ version: number }>(database.prepare('SELECT version FROM brief_versions WHERE workspace_id = ? ORDER BY version DESC LIMIT 1').get(workspaceId))?.version ?? 0;
   const runId = id('run'); const startedAt = now();
@@ -1248,9 +1256,29 @@ function queueStageStart(workspaceId: string, projectId: string, stage: string, 
     .run(runId, workspaceId, latestBrief, key, startedAt, startedAt, projectId);
   const task = insertTask(workspaceId, {
     runId, opportunityId: null, assignedRole: 'lead', idempotencyKey: key, inputRefs: [`brief:${latestBrief}`],
-    objective: `The project is in the ${stage} stage.${note ? ` ${note}` : ''} Start it: check the stage's exit criteria with readProject, then assign the stage's allowed roles to the work those criteria need (in Discover, Web Scout searches; in Qualify, Qualifier scores the saved opportunities; in Engage, Prospector and Partnerships). Do not repeat completed work.`,
+    objective: objective ?? `The project is in the ${stage} stage.${note ? ` ${note}` : ''} Start it: check the stage's exit criteria with readProject, then assign the stage's allowed roles to the work those criteria need (in Discover, Web Scout searches; in Qualify, Qualifier scores the saved opportunities; in Engage, Prospector and Partnerships). Do not repeat completed work.`,
   });
   return { runId, task };
+}
+
+/**
+ * A Lead decision can complete a stage by itself, and a move is only accepted against saved work, so it cannot
+ * move the project in that same decision. When the stage's exit criteria are met and nothing else is queued for
+ * the project, queue one Lead decision to move it on: once per visit to the stage. Call inside a transaction.
+ */
+function queueStageReady(workspaceId: string, projectId: string, finishedTaskId: string, criteria: ExitCriteriaRegistry): void {
+  const state = readProjectState(workspaceId, projectId);
+  const stages = state.playbook.stages;
+  const index = stages.findIndex(item => item.id === state.project.stage);
+  if (state.project.status !== 'active' || index < 0 || !stages[index + 1] || !stages[index].exitCriteria.length) return;
+  if (!evaluateExitCriteria(state, criteria).every(item => item.met)) return;
+  const database = db();
+  if (database.prepare(`SELECT 1 FROM tasks WHERE workspace_id = ? AND project_id = ? AND id <> ? AND status IN ('queued', 'running', 'waiting_input', 'waiting_approval') LIMIT 1`).get(workspaceId, projectId, finishedTaskId)) return;
+  const key = `stage-ready:${projectId}:${state.project.stage}:${state.stageEnteredAt}`;
+  if (database.prepare('SELECT 1 FROM runs WHERE workspace_id = ? AND idempotency_key = ?').get(workspaceId, key)) return;
+  const { runId } = queueStageStart(workspaceId, projectId, state.project.stage, key, '',
+    `The ${stages[index].name} stage's exit criteria are now met. Check them with readProject and move the project to ${stages[index + 1].name} with advanceStage. Do not repeat completed work.`);
+  insertEvent(workspaceId, { runId, role: 'system', kind: 'project.stage_ready', message: `${stages[index].name} is complete; Lead will move the project on.`, metadata: { projectId, stage: state.project.stage } });
 }
 
 /** Cancel the project's unfinished agent work. A task already running finishes its current step, but its result is not applied. */
