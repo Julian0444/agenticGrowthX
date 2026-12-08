@@ -31,6 +31,7 @@ type Brief = TeamBrief;
 type Filter = 'all' | 'host' | 'sponsor';
 const defaultBrief = DEFAULT_BRIEF;
 const BRIEF_KEY = 'growthx:taste-brief:v2';
+const BRAND_LOOKUP_OFF = 'Brand look-up (logo and colors) is off on this server. Everything else works; fill in your brief.';
 const START_PROJECT = 'Start this project: review the brief against the current stage, check its exit criteria, and move the project forward only when they are met. Keep unknown costs and dates unknown.';
 /** The company's own logo when its brand has one; otherwise its domain as text. */
 function CompanyMark({ brand, website }: { brand: CompanyBrand | null; website: string }) {
@@ -125,8 +126,8 @@ export function TasteWorkspace() {
       if (!['https:', 'http:'].includes(url.protocol) || !url.hostname.includes('.')) throw new Error();
       setSiteError(''); setBrandNote(''); setView('setup');
       // Brand look-up (logo and colors) is optional: without a Taste key it is off, and nothing else depends on it.
-      void team.extractBrand(brief.website).catch(error => {
-        if (/not configured/i.test(error.message)) setBrandNote('Brand look-up (logo and colors) is off on this server. Everything else works; fill in your brief.');
+      void team.extractBrand(brief.website).then(found => { if (!found) setBrandNote(BRAND_LOOKUP_OFF); }).catch(error => {
+        if (/not configured/i.test(error.message)) setBrandNote(BRAND_LOOKUP_OFF);
         else setSiteError(error.message);
       });
     } catch { setSiteError('Enter your company website.'); }

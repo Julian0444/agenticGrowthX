@@ -14,7 +14,9 @@ function scoped<T>(scopes: WeakMap<object, Map<string, Promise<T>>>) {
 }
 export function tasteConfigured() { return Boolean(process.env.TASTE_API_KEY?.trim()); }
 export function companyUrl(value: string): string {
-  const url = new URL(value.includes('://') ? value : `https://${value}`);
+  let url: URL;
+  try { url = new URL(value.includes('://') ? value : `https://${value.trim()}`); }
+  catch { throw new TypeError('Enter a company website.'); }
   if (url.protocol !== 'https:' || url.username || url.password || url.port || !url.hostname.includes('.') || /(^|\.)(localhost|local|internal)$/.test(url.hostname) || /^\d+\.\d+\.\d+\.\d+$/.test(url.hostname) || url.hostname.includes(':')) throw new TypeError('Use a public HTTPS company website.');
   url.hash = ''; url.search = ''; url.pathname = '/';
   return url.href;

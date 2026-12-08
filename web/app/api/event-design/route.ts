@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { groundEventDesign } from '@/lib/server/taste/client';
+import { groundEventDesign, tasteConfigured } from '@/lib/server/taste/client';
 import { getWorkspaceForRequest, readBoundedJson, crossOrigin } from '@/lib/server/workspace/session';
 import { appendTimelineEvent, provisionEventPreview, readCompanyBrand, readWorkspaceSnapshot } from '@/lib/server/workspace/repository';
 export const runtime = 'nodejs';
@@ -14,6 +14,7 @@ export async function POST(request: Request) {
     const draft = snapshot.drafts.find(item => item.opportunityId === body.opportunityId);
     if (!draft) return NextResponse.json({ error: 'Save the event draft first.' }, { status: 400 });
     const brand = readCompanyBrand(workspace);
+    if (!brand && !tasteConfigured()) return NextResponse.json({ error: 'Brand look-up is not configured on this server, so a branded event page cannot be prepared. Your draft is saved and everything else works.' }, { status: 409 });
     if (!brand || brand.status !== 'completed') return NextResponse.json({ error: 'The company brand is still being prepared.' }, { status: 409 });
     const design = await groundEventDesign(workspace, `Shape a complete event experience for ${brand.name}: venue character, guest mix, invitation copy, imagery, atmosphere, lighting and food. Apply the company identity. Proposed event: ${draft.fields.title}. Description: ${draft.fields.description}. Audience: ${draft.fields.audience}. Preserve unknown dates, venue availability and prices. Prepare a branded landing with the extracted palette and logo.`);
     const preview = provisionEventPreview(workspace, { opportunityId: draft.opportunityId, fields: draft.fields, brand, design });
