@@ -68,10 +68,10 @@ EVENT_GTM_BASE_URL=http://localhost:3023 corepack pnpm test:browser
 
 Results at the last commit (Dec 8, 2026):
 - typecheck, lint, `build` and `build:cloudflare` pass;
-- 293 of 294 Node tests pass;
+- all 294 Node tests pass;
 - all 6 browser checks pass.
 
-**Known failure:** `scheduler.test.ts`, "a changed date wakes the Lead on dependent projects…", fails at the earlier commit `7b85522` too. It expects 2 discovery sweeps on the test's fixed date 2026-12-08 and gets 0. That date is the day this was written, so the test probably mixes its fixed clock with the real one somewhere. It is unrelated to this branch and is left for a separate fix.
+`scheduler.test.ts` used to depend on the day it ran: a project's first sweep is due from its creation time, which came from the real clock. From noon on Dec 8, 2026 the test's fixed time fell before it. The test now pins the creation time.
 
 ## Not done yet
 
