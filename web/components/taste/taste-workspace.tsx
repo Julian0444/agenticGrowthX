@@ -7,7 +7,7 @@ import { budgetRange, CHECKED_AT, compactBudget, dollars, draftMarkdown, eventDr
 import { EventCover, TasteMap } from './taste-map';
 import { TeamCard, TeamDetails, teamOutput } from './team-results';
 import { BriefForm } from './brief-form';
-import { DEFAULT_BRIEF, briefFromSaved, type TeamBrief } from '@/lib/contracts/event-brief';
+import { DEFAULT_BRIEF, briefFromSaved, upcomingWindow, type TeamBrief } from '@/lib/contracts/event-brief';
 import { TeamActivity, TEAM_MEMBERS } from './team-activity';
 import { liveMapEvents } from './live-map-events';
 import { useEventTeam } from './use-event-team';
@@ -135,7 +135,7 @@ export function TasteWorkspace({ preparedDemo = false }: { preparedDemo?: boolea
   const [showMaterials, setShowMaterials] = useState(false);
   const approvals = useApprovals(!preparedDemo, Boolean(team.workspace), team.running || showApprovals);
   const [view, setView] = useState<'welcome' | 'setup' | 'plan'>(preparedDemo ? 'plan' : 'welcome');
-  const [brief, setBrief] = useState<Brief>(preparedDemo ? defaultBrief : { ...defaultBrief, website: '', audience: '' });
+  const [brief, setBrief] = useState<Brief>(() => preparedDemo ? defaultBrief : { ...defaultBrief, ...upcomingWindow(), website: '', audience: '' });
   const [hasBrief, setHasBrief] = useState(preparedDemo);
   const [edits, setEdits] = useState<Record<string, EventDraft>>({});
   const [filter, setFilter] = useState<Filter>('all');
