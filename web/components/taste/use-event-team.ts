@@ -46,12 +46,13 @@ export function useEventTeam(preparedDemo = false) {
     return () => clearInterval(timer);
   }, [brand?.status, running]);
   const extractBrand = useCallback(async (website: string) => { await ensure(); const result = await api<{ brand: CompanyBrand }>('/api/brand', { website }); setBrand(result.brand); return result.brand; }, [ensure]);
-  const saveBrief = useCallback(async (brief: TeamBrief) => {
+  /** Save the brief; a caller can replace the default geography and constraints (the sponsor studio does). */
+  const saveBrief = useCallback(async (brief: TeamBrief, override: { geography?: string; constraints?: string } = {}) => {
     await ensure();
     const snapshot = await refresh();
     const host = new URL(brief.website.includes('://') ? brief.website : `https://${brief.website}`).hostname.replace(/^www\./, '');
     const matchingBrand = brand?.sourceUrl && new URL(brand.sourceUrl).hostname.replace(/^www\./, '') === host ? brand : null;
-    await api('/api/briefs', { expectedVersion: snapshot.briefVersion, brief: { company: matchingBrand?.name || host, website: brief.website, objective: brief.goal === 'Partnerships' ? 'partnerships' : brief.goal === 'Community' ? 'feedback' : 'adoption', audience: brief.audience, topics: matchingBrand?.audience.join(', ') || brief.audience, geography: `${brief.city} first; worldwide alternatives when relevant`, from: brief.from, to: brief.to, preferences: brief.preferences, budget: brief.budget, currency: 'USD', constraints: 'Produce original event concepts, actionable sponsorship recommendations and editable event drafts. All owned dates, venues and costs are proposals. No sending, spending or public publishing.' } });
+    await api('/api/briefs', { expectedVersion: snapshot.briefVersion, brief: { company: matchingBrand?.name || host, website: brief.website, objective: brief.goal === 'Partnerships' ? 'partnerships' : brief.goal === 'Community' ? 'feedback' : 'adoption', audience: brief.audience, topics: matchingBrand?.audience.join(', ') || brief.audience, geography: override.geography ?? `${brief.city} first; worldwide alternatives when relevant`, from: brief.from, to: brief.to, preferences: brief.preferences, budget: brief.budget, currency: 'USD', constraints: override.constraints ?? 'Produce original event concepts, actionable sponsorship recommendations and editable event drafts. All owned dates, venues and costs are proposals. No sending, spending or public publishing.' } });
     return refresh();
   }, [ensure, refresh, brand]);
   const askTeam = useCallback(async (objective: string, eventId?: string, projectId?: string | null) => {
