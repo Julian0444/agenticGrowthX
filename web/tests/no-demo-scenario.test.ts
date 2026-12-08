@@ -54,6 +54,10 @@ test('a map pin carries the title of the plan it belongs to', () => {
   assert.equal(pin.shortTitle, 'Founders dinner', 'the cover falls back to the event title, not to example copy');
   assert.equal(pin.kind, 'host');
   assert.deepEqual(pin.coordinates, [-97.7431, 30.2672], 'placed at the brief city until a venue is chosen');
+  assert.match(pin.locationNote, /Proposed city only/);
+  const found = { id: 'opp_found', catalogEventId: 'evt_1', title: 'Infra Summit', state: 'needs_review', action: 'sponsor', fit: null, rationale: '', evidenceIds: ['evt_1'], createdAt: '', updatedAt: '', event: { city: 'Austin', startDate: '2027-03-01', location: { longitude: null, latitude: null, precision: null } } };
+  const [, catalogPin] = liveMapEvents({ ...workspace, opportunities: [...workspace.opportunities, found] } as unknown as WorkspaceSnapshot, 'Austin');
+  assert.match(catalogPin.locationNote, /catalog records no exact location/, 'a found event is not described as a proposal');
 });
 
 test('no Taste logo or Taste Labs copy is bundled with the app', () => {

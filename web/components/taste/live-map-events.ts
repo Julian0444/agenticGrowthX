@@ -18,7 +18,7 @@ export function liveMapEvents(workspace: WorkspaceSnapshot | null, city = 'San F
     return [{
       ...FALLBACK_VISUAL[kind], ...(draft?.fields.coverImageUrl ? { image: draft.fields.coverImageUrl } : {}), id: opportunity.id, kind, region: sf ? 'sf' : 'world', title, shortTitle: title,
       reason: opportunity.rationale, coordinates: [longitude ?? CITY_CENTERS[city]?.[0] ?? -122.4194, latitude ?? CITY_CENTERS[city]?.[1] ?? 37.7749],
-      locationNote: longitude != null && latitude != null ? `Catalog location · ${event?.location.precision ?? 'approximate'}` : 'Proposed city only; no venue has been chosen.',
+      locationNote: longitude != null && latitude != null ? `Catalog location · ${event?.location.precision ?? 'approximate'}` : kind === 'host' ? 'Proposed city only; no venue has been chosen.' : 'Placed at its city; the catalog records no exact location.',
     }];
   }).concat(discoveredMapEvents(workspace, city));
 }
