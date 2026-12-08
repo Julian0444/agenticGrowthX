@@ -551,6 +551,84 @@ test('Anthropic client adds workspace header and redacts credentials from provid
   assert.equal(observedHeaders?.get('x-api-key'), 'secret-value');
 });
 
+// --- A plan from a new brief, without a project --------------------------------------
+
+const ownedConcept: WorkspaceOpportunity = {
+  id: 'opp_owned', catalogEventId: null, title: 'Trace lab', state: 'proposal', action: 'host', fit: null,
+  rationale: 'An owned workshop grounded in the brief.', evidenceIds: ['brief:1'], createdAt: '2026-09-28T12:00:00.000Z', updatedAt: '2026-09-28T12:00:00.000Z',
+};
+const ownedDraft = {
+  title: 'Trace lab', description: 'A hands-on evening for engineers who run LLM features in production.',
+  audience: 'Infrastructure founders', format: 'Workshop', agenda: 'Welcome; lab one; lab two; demos.',
+  host: 'Example Co', cta: 'Request an invite', date: '', timezone: '', location: '',
+  productionBrief: 'Date and venue are proposals until the user confirms them.',
+  experience: {
+    venue: 'A room for thirty with power at every table.', guests: 'Engineers who ship LLM features.', atmosphere: 'Practical and focused.',
+    artDirection: 'An engineer at a laptop, editorial photography.', foodAndDrink: 'Light dinner.', budgetGuidance: 'Venue and catering are not quoted yet.',
+  },
+  coverImageUrl: '', sourceRefs: ['brief:1'],
+};
+const scoutHandoff = {
+  assignedRole: 'scout', objective: 'Find existing events for infrastructure founders in San Francisco and one sponsorship worth an inquiry.',
+  opportunityId: null, opportunityCreateIndex: null, inputRefs: ['brief:1'],
+};
+type StagedFollowUp = { assignedRole: string; objective: string };
+
+test('without a project, the Scout handoff Producer stages is not replaced by a Lead review', async () => {
+  const leased = { ...claim('producer', ownedConcept.id), opportunity: ownedConcept, opportunities: [ownedConcept] };
+  const captures = { completed: [] as unknown[] };
+  const client = scriptedClient([
+    response([toolUse('draft', 'proposeDraftRevision', ownedDraft)]),
+    response([toolUse('scout', 'requestTask', scoutHandoff)]),
+    response([toolUse('done', 'completeTask', { ...finalInput, nextRecommendedAction: 'research' })]),
+  ]);
+  await dispatchClaimedTask(leased, { repository: repositoryStub(captures), client });
+  const completion = captures.completed[0] as { draftRevision?: unknown; nextTasks?: StagedFollowUp[] };
+  assert.ok(completion.draftRevision, 'the draft is saved');
+  assert.deepEqual(completion.nextTasks?.map(task => task.assignedRole), ['scout'], 'the plan goes on to event research');
+});
+
+test('without a project, a Producer that stages nothing gets a Lead review that still owes the research', async () => {
+  const leased = { ...claim('producer', ownedConcept.id), opportunity: ownedConcept, opportunities: [ownedConcept] };
+  const captures = { completed: [] as unknown[] };
+  const client = scriptedClient([
+    response([toolUse('draft', 'proposeDraftRevision', ownedDraft)]),
+    response([toolUse('done', 'completeTask', { ...finalInput, nextRecommendedAction: 'produce' })]),
+  ]);
+  await dispatchClaimedTask(leased, { repository: repositoryStub(captures), client });
+  const [review] = (captures.completed[0] as { nextTasks: StagedFollowUp[] }).nextTasks;
+  assert.equal(review.assignedRole, 'lead');
+  assert.match(review.objective, /no Scout has researched them yet, assign Scout once/);
+  assert.doesNotMatch(review.objective, /stage exit criteria|promotion/, 'there is no project stage to advance');
+});
+
+test('with no brand look-up configured, agents are told so instead of being asked to wait for a brand', async (t) => {
+  const previous = { taste: process.env.TASTE_API_KEY, search: process.env.SEARCH_PROVIDER };
+  delete process.env.TASTE_API_KEY;
+  delete process.env.SEARCH_PROVIDER;
+  t.after(() => {
+    if (previous.taste !== undefined) process.env.TASTE_API_KEY = previous.taste;
+    if (previous.search !== undefined) process.env.SEARCH_PROVIDER = previous.search;
+  });
+  const requests: Array<{ messages: AnthropicMessage[]; tools: unknown[] }> = [];
+  const captures = { completed: [] as unknown[] };
+  const client = scriptedClient([
+    response([toolUse('brand', 'saveBrandAnalysis', { summary: 'Observability for teams that run LLM features.', eventStrategy: 'Small hands-on rooms for engineers who already ship.', audience: 'Platform engineers', avoid: 'Hype' })]),
+    response([toolUse('done', 'completeTask', finalInput)]),
+  ], requests);
+  await dispatchClaimedTask(claim('lead'), { repository: repositoryStub(captures), client });
+  const context = String(requests[0].messages[0].content);
+  assert.match(context, /"setup":\[/);
+  assert.match(context, /Brand look-up is not configured on this deployment/);
+  assert.match(context, /Web search is not configured on this deployment: Web Scout cannot search the open web/);
+  const results = requests[1].messages.filter(message => message.role === 'user').flatMap(message => Array.isArray(message.content) ? message.content : []);
+  const refused = results.find(block => block.type === 'tool_result' && block.tool_use_id === 'brand');
+  assert.ok(refused && refused.type === 'tool_result' && refused.is_error === true);
+  assert.match(String(refused.content), /Brand look-up is not configured/);
+  assert.doesNotMatch(String(refused.content), /still being read/);
+  assert.equal(captures.completed.length, 1, 'the task still finishes from the brief');
+});
+
 test('no role is offered the research tool that only served the removed example plan', () => {
   for (const role of ['lead', 'scout', 'web_scout', 'qualifier', 'prospector', 'partnerships', 'producer', 'campaign', 'analyst'] as const) {
     assert.ok(!getRoleDefinition(role).tools.some(item => item.name === 'readEventResearch'), role);

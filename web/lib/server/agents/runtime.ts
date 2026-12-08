@@ -11,7 +11,7 @@ import { drivesTask } from './claude-sdk-client';
 import { defaultModelClient, isModelChain, isProviderFailure, markProviderDown, providerDown } from './model-providers';
 import { getRoleDefinition } from './roles';
 import * as workspaceRepository from '../workspace/repository';
-import { groundEventDesign } from '../taste/client';
+import { groundEventDesign, tasteConfigured } from '../taste/client';
 import type { EventDesignBrief } from '../../contracts/company-brand';
 import type { ExitCriterionResult, ProjectState } from '../../contracts/project';
 import { PLAYBOOK_EXIT_CRITERIA } from '../pipeline/playbooks';
@@ -210,6 +210,7 @@ const MAX_CONTACTS = 5;
 const MAX_OUTBOUND = 8;
 const DAY_MS = 86_400_000;
 const WEB_ROLES: WorkspaceAgentRole[] = ['web_scout', 'prospector'];
+const BRAND_LOOKUP_OFF = 'Brand look-up is not configured on this deployment, so there is no company brand profile and none is on its way. Work from the user brief: skip brand analysis, brand grounding and the page preview, and say that brand look-up is off.';
 const isScoutRole = (role: WorkspaceAgentRole) => role === 'scout' || role === 'web_scout';
 // Enough for eight events plus pages that turn out to be listings or past editions.
 const MAX_WEB_PAGES = 16;
@@ -810,7 +811,7 @@ async function toolHandler(
     case 'readBrand': return context.store.readCompanyBrand(context.workspaceId);
     case 'saveBrandAnalysis': {
       const brand = context.store.readCompanyBrand(context.workspaceId);
-      if (!brand) throw new Error('Company identity is still being read. Use the user brief and try again when the brand is available.');
+      if (!brand) throw new Error(tasteConfigured() ? 'Company identity is still being read. Use the user brief and try again when the brand is available.' : BRAND_LOOKUP_OFF);
       const analysis = { summary: String(args.summary), eventStrategy: String(args.eventStrategy), audience: String(args.audience), avoid: String(args.avoid), sourceUrl: brand.sourceUrl, analyzedAt: new Date().toISOString() };
       context.store.saveCompanyBrand(context.workspaceId, { ...brand, analysis });
       state.toolEvents.push({ role: 'lead', kind: 'brand.analyzed', message: 'Noa shaped an event strategy from your brand and brief.', opportunityId: null, metadata: { sourceUrl: brand.sourceUrl } });
@@ -818,12 +819,13 @@ async function toolHandler(
     }
     case 'groundEventDesign': {
       if (context.task.assignedRole !== 'producer') throw new Error('Only Producer can create a design brief.');
+      if (!tasteConfigured() && !context.store.readCompanyBrand(context.workspaceId)) throw new Error(BRAND_LOOKUP_OFF);
       return groundEventDesign(context.workspaceId, String(args.prompt)).then(design => { state.tasteDesign = design; state.toolEvents.push({ role: 'producer', kind: 'brand.grounded', message: 'Taste grounded the event design in the company brand.', opportunityId: context.opportunity?.id ?? null, metadata: { submissionId: design.submissionId, sourceUrl: design.sourceUrl } }); return design; });
     }
     case 'provisionEventPreview': {
       if (context.task.assignedRole !== 'producer' || !state.draftRevision) throw new Error('Stage the event draft before preparing its page.');
       const brand = context.store.readCompanyBrand(context.workspaceId);
-      if (!brand || brand.status !== 'completed') throw new Error('The company brand is not ready.');
+      if (!brand || brand.status !== 'completed') throw new Error(!brand && !tasteConfigured() ? BRAND_LOOKUP_OFF : 'The company brand is not ready.');
       const preview = context.store.provisionEventPreview(context.workspaceId, { opportunityId: state.draftRevision.opportunityId, fields: state.draftRevision.fields, brand, design: state.tasteDesign ?? null });
       const url = `/preview/${preview.id}`;
       state.toolEvents.push({ role: 'producer', kind: 'preview.provisioned', message: 'An event-page preview is ready.', opportunityId: context.opportunity?.id ?? null, metadata: { url, previewId: preview.id, visibility: 'private', deployment: 'growthx-app' } });
@@ -1351,6 +1353,7 @@ async function runModel(
       currentBriefVersion: context.briefVersion,
       brief: briefView(context.brief),
       project: projectView(context),
+      ...setupNotes(context),
       learnedPreferences: listPreferences(context.workspaceId).map(item => ({ id: item.id, statement: item.statement, evidence: item.evidence })),
       brand: context.store.readCompanyBrand(context.workspaceId),
       assignedOpportunity: context.opportunity,
@@ -1473,6 +1476,18 @@ function runStatus(context: ClaimedAgentTask, result: FinalResult, nextTasks: St
   return pending ? 'queued' : 'succeeded';
 }
 
+/** What this deployment cannot do, stated as facts so agents report them instead of waiting or guessing. */
+function setupNotes(context: ClaimedAgentTask): { setup?: string[] } {
+  const notes: string[] = [];
+  if (!tasteConfigured() && !context.store.readCompanyBrand(context.workspaceId)) notes.push(BRAND_LOOKUP_OFF);
+  if (context.task.assignedRole === 'lead' && !webSearchConfigured()) notes.push('Web search is not configured on this deployment: Web Scout cannot search the open web. To find events, assign Scout, which searches the research catalog.');
+  return notes.length ? { setup: notes } : {};
+}
+
+function webSearchConfigured(): boolean {
+  try { return Boolean(searchProviderFromEnv()); } catch { return false; }
+}
+
 function ensureRoleFollowup(context: ClaimedAgentTask, state: StagedState): void {
   // Work the user started on one event from its panel reports back to them; no Lead review is queued.
   if (context.task.inputRefs.includes(EVENT_ACTION_REF)) return;
@@ -1495,11 +1510,16 @@ function ensureRoleFollowup(context: ClaimedAgentTask, state: StagedState): void
       objective: 'Review the campaign calendar and drafted assets, check that they match the confirmed event details, and tell the user what waits for approval.',
     });
   }
-  if (context.task.assignedRole === 'producer' && state.draftRevision) {
+  // Without a project, Producer hands an initial plan on to Scout, and Scout's own follow-up brings Lead back.
+  // Replacing that handoff with a review would end the run before any event research.
+  const handsOffToScout = limits.scope === 'run' && state.nextTasks.some(task => isScoutRole(task.assignedRole));
+  if (context.task.assignedRole === 'producer' && state.draftRevision && !handsOffToScout) {
     if (state.nextTasks.length >= limits.maxFollowUps) state.nextTasks.pop();
     state.nextTasks.push({
       assignedRole: 'lead', opportunityId: state.draftRevision.opportunityId, opportunityCreateIndex: null, inputRefs: [`brief:${context.briefVersion}`],
-      objective: 'Review the concept Producer drafted, check it against the confirmed event details and the stage exit criteria, and decide whether to move on to promotion.',
+      objective: limits.scope === 'stage'
+        ? 'Review the concept Producer drafted, check it against the confirmed event details and the stage exit criteria, and decide whether to move on to promotion.'
+        : 'Review the concept Producer drafted against the brief and tell the user what is ready and what they still need to confirm. If the request that started this run also asked for existing events or a sponsorship approach and no Scout has researched them yet, assign Scout once.',
     });
   }
   if (context.task.assignedRole === 'prospector' && state.contacts.length > 0) {
