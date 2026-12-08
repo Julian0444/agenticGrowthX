@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { MAX_SOURCE_BYTES, type SourceKind } from '../../contracts/materials';
 import { WorkspaceNotFound, type ResolvedSession } from '../workspace/repository';
-import { getSessionForRequest, readBoundedJson } from '../workspace/session';
+import { getSessionForRequest, readBoundedJson, crossOrigin } from '../workspace/session';
 import { CourseRunError } from '../course/orchestrator';
 import { InstructionError } from '../course/instructions';
 import { resetMaterials, ResetError } from '../course/reset';
@@ -17,7 +17,7 @@ type Handler = (session: ResolvedSession, request: Request) => Promise<unknown> 
 export async function withSession(request: Request, handler: Handler, status = 200): Promise<NextResponse> {
   const session = getSessionForRequest(request);
   if (!session) return NextResponse.json({ error: 'A demo session is required.' }, { status: 401 });
-  if (request.method !== 'GET' && request.headers.get('origin') && request.headers.get('origin') !== new URL(request.url).origin) {
+  if (request.method !== 'GET' && crossOrigin(request)) {
     return NextResponse.json({ error: 'Origin not allowed.' }, { status: 403 });
   }
   try {

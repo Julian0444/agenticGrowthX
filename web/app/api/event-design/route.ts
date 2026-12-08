@@ -1,13 +1,13 @@
 import { NextResponse } from 'next/server';
 import { groundEventDesign } from '@/lib/server/taste/client';
-import { getWorkspaceForRequest, readBoundedJson } from '@/lib/server/workspace/session';
+import { getWorkspaceForRequest, readBoundedJson, crossOrigin } from '@/lib/server/workspace/session';
 import { appendTimelineEvent, provisionEventPreview, readCompanyBrand, readWorkspaceSnapshot } from '@/lib/server/workspace/repository';
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 export async function POST(request: Request) {
   const workspace = getWorkspaceForRequest(request);
   if (!workspace) return NextResponse.json({ error: 'Start a workspace first.' }, { status: 401 });
-  if (request.headers.get('origin') && request.headers.get('origin') !== new URL(request.url).origin) return NextResponse.json({ error: 'Origin not allowed.' }, { status: 403 });
+  if (crossOrigin(request)) return NextResponse.json({ error: 'Origin not allowed.' }, { status: 403 });
   try {
     const body = await readBoundedJson(request, 45000) as Record<string, unknown>;
     const snapshot = readWorkspaceSnapshot(workspace);

@@ -39,6 +39,17 @@ export async function getWorkspaceForPage(): Promise<string | null> {
   return token ? resolveSession(token)?.workspaceId ?? null : null;
 }
 
+/**
+ * True when a request carries an Origin from another site. `next dev` reports
+ * request.url as localhost even when the page is open on 127.0.0.1, so the
+ * Origin is also accepted when it names the host the browser actually used.
+ */
+export function crossOrigin(request: Request): boolean {
+  const origin = request.headers.get('origin');
+  if (!origin || origin === new URL(request.url).origin) return false;
+  try { return new URL(origin).host !== request.headers.get('host'); } catch { return true; }
+}
+
 export function sessionCookie(token: string, expiresAt: string) {
   return {
     name: DEMO_SESSION_COOKIE, value: token,

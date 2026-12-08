@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { extractCompanyBrand, refreshCompanyBrand, tasteConfigured } from '@/lib/server/taste/client';
-import { getWorkspaceForRequest, readBoundedJson } from '@/lib/server/workspace/session';
+import { getWorkspaceForRequest, readBoundedJson, crossOrigin } from '@/lib/server/workspace/session';
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 export async function GET(request: Request) {
@@ -12,7 +12,7 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   const workspace = getWorkspaceForRequest(request);
   if (!workspace) return NextResponse.json({ error: 'Start a workspace first.' }, { status: 401 });
-  if (request.headers.get('origin') && request.headers.get('origin') !== new URL(request.url).origin) return NextResponse.json({ error: 'Origin not allowed.' }, { status: 403 });
+  if (crossOrigin(request)) return NextResponse.json({ error: 'Origin not allowed.' }, { status: 403 });
   try {
     const body = await readBoundedJson(request, 4000) as Record<string, unknown>;
     if (typeof body.website !== 'string' || body.website.length > 500) return NextResponse.json({ error: 'Enter a company website.' }, { status: 400 });

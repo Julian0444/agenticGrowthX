@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { signInWithDemoEmail } from '@/lib/server/workspace/repository';
-import { demoModeEnabled, readBoundedJson, sessionCookie, sessionTokenFromCookieHeader } from '@/lib/server/workspace/session';
+import { demoModeEnabled, readBoundedJson, sessionCookie, sessionTokenFromCookieHeader, crossOrigin } from '@/lib/server/workspace/session';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -12,7 +12,7 @@ export const dynamic = 'force-dynamic';
  */
 export async function POST(request: Request) {
   if (!demoModeEnabled()) return NextResponse.json({ error: 'Demo login is disabled.' }, { status: 404 });
-  if (request.headers.get('origin') && request.headers.get('origin') !== new URL(request.url).origin) return NextResponse.json({ error: 'Origin not allowed.' }, { status: 403 });
+  if (crossOrigin(request)) return NextResponse.json({ error: 'Origin not allowed.' }, { status: 403 });
   try {
     const body = await readBoundedJson(request, 2_000) as Record<string, unknown>;
     const session = signInWithDemoEmail(body.email, sessionTokenFromCookieHeader(request.headers.get('cookie')) ?? undefined);

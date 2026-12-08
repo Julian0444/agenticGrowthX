@@ -20,7 +20,7 @@ import {
   saveBrief,
   signInWithDemoEmail,
 } from '../lib/server/workspace/repository';
-import { DEMO_SESSION_COOKIE } from '../lib/server/workspace/session';
+import { DEMO_SESSION_COOKIE, crossOrigin } from '../lib/server/workspace/session';
 
 const brief: ResearchBrief = {
   company: 'Acme', website: 'https://acme.example', objective: 'partnerships', audience: 'Developer teams',
@@ -142,4 +142,20 @@ test('the demo login route sets a session cookie and labels the login as unverif
     method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: 'nope' }),
   }));
   assert.equal(invalid.status, 400);
+});
+
+test('writes from the page the browser opened are same-origin, and other sites are refused', async (t) => {
+  useTemporaryDatabase(t);
+  // next dev reports request.url as localhost even when the page is open on 127.0.0.1.
+  const from = (origin: string | null, host = '127.0.0.1:3010') => request('/api/auth/demo-login', undefined, {
+    method: 'POST', headers: { host, 'content-type': 'application/json', ...(origin ? { origin } : {}) }, body: JSON.stringify({ email: 'host@example.com' }),
+  });
+  assert.equal(crossOrigin(from(null)), false);
+  assert.equal(crossOrigin(from('http://localhost:3010', 'localhost:3010')), false);
+  assert.equal(crossOrigin(from('http://127.0.0.1:3010')), false);
+  assert.equal(crossOrigin(from('https://evil.example')), true);
+  assert.equal(crossOrigin(from('http://127.0.0.1:4000')), true);
+  assert.equal(crossOrigin(from('not a url')), true);
+  assert.equal((await postDemoLogin(from('http://127.0.0.1:3010'))).status, 200);
+  assert.equal((await postDemoLogin(from('https://evil.example'))).status, 403);
 });

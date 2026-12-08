@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { ApprovalStateError, reviseFromRequest } from '@/lib/server/executor/api';
 import { WorkspaceNotFound } from '@/lib/server/workspace/repository';
-import { getSessionForRequest, readBoundedJson } from '@/lib/server/workspace/session';
+import { getSessionForRequest, readBoundedJson, crossOrigin } from '@/lib/server/workspace/session';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -10,7 +10,7 @@ export const dynamic = 'force-dynamic';
 export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {
   const session = getSessionForRequest(request);
   if (!session) return NextResponse.json({ error: 'A demo session is required.' }, { status: 401 });
-  if (request.headers.get('origin') && request.headers.get('origin') !== new URL(request.url).origin) return NextResponse.json({ error: 'Origin not allowed.' }, { status: 403 });
+  if (crossOrigin(request)) return NextResponse.json({ error: 'Origin not allowed.' }, { status: 403 });
   try {
     const { id } = await context.params;
     const raw = await readBoundedJson(request, 30_000);
