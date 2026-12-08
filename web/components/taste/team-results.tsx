@@ -25,7 +25,6 @@ export function teamOutput(workspace: WorkspaceSnapshot | null, opportunityId?: 
   }
   return { previewUrl: typeof url === 'string' && /^\/preview\/[a-f0-9]+$/.test(url) ? url : undefined, outreach };
 }
-const actionLabel = (action: WorkspaceOpportunity['action']) => action === 'host' ? 'Create' : action === 'sponsor' ? 'Partner' : 'Explore';
 export function TeamCard({ opportunity, draft, brand, onClick, facts, match }: { opportunity: WorkspaceOpportunity; draft?: EventDraftRecord; brand: CompanyBrand | null; onClick: () => void; facts?: EventFacts; match?: MatchScore }) {
   const coverUrl = draft?.fields.coverImageUrl || facts?.imageUrl || (opportunity.action === 'host' ? brand?.imagery?.[0]?.url : undefined);
   const cover = { ...FALLBACK_VISUAL[opportunity.action === 'host' ? 'host' : 'sponsor'], shortTitle: draft?.fields.title ?? opportunity.title, ...(coverUrl ? { image: coverUrl } : {}) };
