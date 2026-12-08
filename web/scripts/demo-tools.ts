@@ -5,6 +5,7 @@ import { database } from '@growthx/storage';
 import { runAllDueSchedules, sweepProjectNow } from '../lib/server/discovery/scheduler';
 import { recordMetrics } from '../lib/server/analytics/metrics';
 import { receiveReply } from '../lib/server/outreach/inbox';
+import { DEMO_REPLIES } from '../lib/server/outreach/demo-replies';
 import { appendTimelineEvent, createRun } from '../lib/server/workspace/repository';
 
 // Local demo helpers for the parts of the pipeline that have no screen yet:
@@ -26,13 +27,7 @@ import { appendTimelineEvent, createRun } from '../lib/server/workspace/reposito
 type Row = Record<string, unknown>;
 const db = () => database();
 
-const REPLIES: Record<string, { subject: string; body: string }> = {
-  pricing: { subject: 'Re: Sponsorship', body: 'Thanks for reaching out. Our gold sponsorship is $5,000 and includes a booth and a talk slot. Happy to send the prospectus.' },
-  interested: { subject: 'Re: Sponsorship', body: 'This sounds interesting. Could we set up a call next week to talk it through?' },
-  decline: { subject: 'Re: Sponsorship', body: 'Thanks, but we are not taking on new sponsors this year.' },
-  out_of_office: { subject: 'Out of office', body: 'I am out of the office until Monday with limited access to email.' },
-  unsubscribe: { subject: 'Re: Sponsorship', body: 'Please unsubscribe me and remove me from your list.' },
-};
+const REPLIES: Record<string, { subject: string; body: string }> = DEMO_REPLIES;
 
 function latestWorkspace(): string {
   const row = db().prepare(`SELECT workspace_id FROM projects ORDER BY created_at DESC LIMIT 1`).get() as Row | undefined;

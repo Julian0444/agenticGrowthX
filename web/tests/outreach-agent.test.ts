@@ -9,12 +9,12 @@ import { dispatchClaimedTask } from '../lib/server/agents/dispatcher';
 import type { AnthropicMessage, AnthropicModelClient, AnthropicResponse } from '../lib/server/agents/model-client';
 import { getRoleDefinition } from '../lib/server/agents/roles';
 import { listApprovals } from '../lib/server/approvals/store';
-import { listTerms, readLabel, receiveReply } from '../lib/server/outreach/inbox';
+import { listTerms, readLabel, receiveReply, statedAmount, statedCostsForOpportunity } from '../lib/server/outreach/inbox';
 import { classifyReply, extractPrices, newReplyText, statedInReply } from '../lib/server/outreach/replies';
-import { addOutboundDraft, isSuppressed, listThreads, readThread, saveContact } from '../lib/server/outreach/store';
+import { addOutboundDraft, isSuppressed, listThreads, openThread, readThread, saveContact } from '../lib/server/outreach/store';
 import { requestApproval } from '../lib/server/approvals/store';
 import { ensurePlaybooks } from '../lib/server/pipeline/playbooks';
-import { claimNextTask, completeAgentTask, createGuestSession, createProject, createRun, readWorkspaceSnapshot, saveBrief } from '../lib/server/workspace/repository';
+import { claimNextTask, completeAgentTask, createGuestSession, createOpportunity, createProject, createRun, readWorkspaceSnapshot, saveBrief } from '../lib/server/workspace/repository';
 
 const NOW = () => new Date('2026-10-01T12:00:00.000Z');
 const INBOX = 'sponsors@aiinfra.example.org';
@@ -157,6 +157,37 @@ test('a reply with pricing saves the stated terms and replans the project', asyn
   assert.ok(replan, 'Lead is queued to replan');
   assert.match(replan!.objective, /Replan the project.*pricing.*price:Gold \$25,000.*Compare known costs with the budget/);
   assert.equal(readLabel(workspaceId, replyId)?.label, 'pricing');
+});
+
+test('a price stated in a reply becomes a known cost and rescores that event against the budget', async (t) => {
+  const { workspaceId, project, contact } = setup(t);
+  const opportunity = createOpportunity(workspaceId, { title: 'AI Infra Summit 2027', rationale: 'Shortlisted.', action: 'sponsor' });
+  const thread = openThread(workspaceId, { contactId: contact.id, channelId: contact.channels[0].id, subject: 'Sponsoring AI Infra Summit 2027', projectId: project.id, opportunityId: opportunity.id });
+  addOutboundDraft(workspaceId, { threadId: thread.id, body: 'Could you share the sponsorship prospectus?' });
+  assert.deepEqual(statedCostsForOpportunity(workspaceId, opportunity.id), [], 'no price before the reply');
+  const received = receiveReply(workspaceId, {
+    fromAddress: INBOX, subject: 'Re: Sponsoring', provider: 'fake', providerMessageId: '<price@mail>', simulated: true, receivedAt: '2026-10-02T09:00:00Z',
+    body: 'Our Gold sponsorship is $12,000 and includes a booth.',
+  });
+  await runPartnerships(workspaceId, [
+    [toolCall('terms', 'saveTerms', { messageId: received.message!.id, terms: [{ field: 'price:Gold', value: '$12,000' }, { field: 'includes', value: 'a booth' }] })],
+  ]);
+  const costs = statedCostsForOpportunity(workspaceId, opportunity.id);
+  assert.deepEqual(costs.map(cost => [cost.amountMin, cost.currency, cost.status]), [['12000', 'USD', 'stated']], 'only the price line, stated not confirmed');
+  const rescored = readWorkspaceSnapshot(workspaceId).events.find(event => event.kind === 'qualification.rescored');
+  assert.ok(rescored, 'the rescore is in the timeline');
+  assert.match(rescored!.message, /stated 12,000 USD, within your budget/);
+  assert.match(rescored!.message, /not confirmed/);
+  const saved = readWorkspaceSnapshot(workspaceId).opportunities.find(item => item.id === opportunity.id)!;
+  assert.equal(saved.fit, (rescored!.metadata as { after: number }).after, 'the saved fit is the new score');
+});
+
+test('stated amounts are read from common price formats', () => {
+  assert.deepEqual(statedAmount('$5,000'), { amount: 5000, currency: 'USD' });
+  assert.deepEqual(statedAmount('USD 2500'), { amount: 2500, currency: 'USD' });
+  assert.deepEqual(statedAmount('$5k for Gold'), { amount: 5000, currency: 'USD' });
+  assert.deepEqual(statedAmount('3,000 dollars'), { amount: 3000, currency: 'USD' });
+  assert.equal(statedAmount('a booth and a talk'), null);
 });
 
 test('an unsubscribe suppresses the contact at once and withdraws unsent emails', async (t) => {

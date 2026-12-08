@@ -491,9 +491,9 @@ export function readOutboundForApproval(workspaceId: string, messageId: string):
 }
 
 /** A reply received in this workspace. */
-export function readInboundMessage(workspaceId: string, messageId: string): { id: string; threadId: string; subject: string; body: string; fromAddress: string | null } | null {
+export function readInboundMessage(workspaceId: string, messageId: string): { id: string; threadId: string; subject: string; body: string; fromAddress: string | null; simulated: boolean } | null {
   const record = row<Record<string, unknown>>(db().prepare(`SELECT * FROM messages WHERE id = ? AND workspace_id = ? AND direction = 'inbound'`).get(messageId, workspaceId));
-  return record ? { id: String(record.id), threadId: String(record.thread_id), subject: String(record.subject), body: String(record.body), fromAddress: record.from_address == null ? null : String(record.from_address) } : null;
+  return record ? { id: String(record.id), threadId: String(record.thread_id), subject: String(record.subject), body: String(record.body), fromAddress: record.from_address == null ? null : String(record.from_address), simulated: Number(record.simulated) === 1 } : null;
 }
 
 const MAX_DISCOVERED_IN_SNAPSHOT = 100;
@@ -1085,6 +1085,10 @@ export function readProjectState(workspaceId: string, projectId: string): Projec
   return {
     project, playbook, stageEnteredAt: entered?.created_at ?? project.createdAt,
     brief: briefRecord ? parseJson(briefRecord.data_json, null as ResearchBrief | null) : null, runs, tasks, opportunities, drafts,
+    campaigns: rows<Record<string, unknown>>(db().prepare('SELECT id, name, status FROM campaigns WHERE workspace_id = ? AND project_id = ? ORDER BY created_at').all(workspaceId, projectId)).map(campaign => ({
+      id: String(campaign.id), name: String(campaign.name), status: String(campaign.status),
+      assetStatuses: rows<{ status: string }>(db().prepare('SELECT status FROM campaign_assets WHERE campaign_id = ? ORDER BY created_at').all(String(campaign.id))).map(asset => String(asset.status)),
+    })),
   };
 }
 
@@ -1216,7 +1220,8 @@ export function applyTrigger(workspaceId: string, input: FireTriggerInput, keys:
   let role: WorkspaceAgentRole = input.role ?? 'lead';
   if (project) {
     const stage = readPlaybook(project.playbookId).stages.find(item => item.id === project.stage);
-    if (!stage?.allowedRoles.includes(role)) role = 'lead';
+    // An organizer's reply is always read by Partnerships, whatever stage the project is in: it may state a price.
+    if (!stage?.allowedRoles.includes(role) && !(input.kind === 'inbound_email' && role === 'partnerships')) role = 'lead';
   }
   if (input.kind === 'user_message' && project) answerWaitingTasks(workspaceId, project.id, triggerId, timestamp);
 

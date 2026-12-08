@@ -153,9 +153,9 @@ test('recordInboundReply goes through the trigger log and keeps its behavior', (
   assert.equal(legacy.task?.assignedRole, 'partnerships', 'without a project, Partnerships interprets the reply');
   assert.equal(recordInboundReply(workspaceId, { opportunityId: opportunity.id, messageId: 'demo-1', message: 'Sponsorship is $5,000.', simulated: true }).duplicate, true);
 
-  // In Intake, Partnerships is not an allowed role, so the Lead handles the reply.
+  // A reply is always read by Partnerships, even in a stage that does not list it (here Intake): only it can read replies.
   const inProject = recordInboundReply(workspaceId, { opportunityId: opportunity.id, projectId: project.id, messageId: 'demo-2', message: 'The workshop is $4,000.', simulated: true });
-  assert.equal(inProject.task?.assignedRole, 'lead');
+  assert.equal(inProject.task?.assignedRole, 'partnerships');
   assert.equal(inProject.task?.projectId, project.id);
   assert.deepEqual(listTriggers(workspaceId).map(item => [item.kind, item.dedupeKey]), [['inbound_email', 'inbound_email:demo-1'], ['inbound_email', 'inbound_email:demo-2']]);
   assert.ok(readWorkspaceSnapshot(workspaceId).events.some(event => event.kind === 'inbound.simulated' && event.metadata.messageId === 'demo-2'));

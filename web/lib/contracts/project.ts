@@ -69,6 +69,8 @@ export interface ProjectState {
   opportunities: WorkspaceOpportunity[];
   /** The latest version of each draft. */
   drafts: EventDraftRecord[];
+  /** The project's promotion campaigns and the status of each asset. Optional so older callers still build a state. */
+  campaigns?: Array<{ id: string; name: string; status: string; assetStatuses: string[] }>;
 }
 
 export interface ExitCriterionResult {
