@@ -8,6 +8,7 @@ import type { ResearchBrief } from '../lib/contracts/event-gtm';
 import { dispatchClaimedTask } from '../lib/server/agents/dispatcher';
 import type { AnthropicMessage, AnthropicModelClient, AnthropicResponse } from '../lib/server/agents/model-client';
 import { getRoleDefinition } from '../lib/server/agents/roles';
+import { StubModelClient } from '../lib/server/agents/stub-model-client';
 import { listApprovals } from '../lib/server/approvals/store';
 import { listTerms, readLabel, receiveReply } from '../lib/server/outreach/inbox';
 import { classifyReply, extractPrices, newReplyText, statedInReply } from '../lib/server/outreach/replies';
@@ -186,4 +187,38 @@ test('an unsubscribe suppresses the contact at once and withdraws unsent emails'
   assert.equal(listApprovals(workspaceId, { status: 'pending' }).length, 0);
   assert.throws(() => requestApproval(workspaceId, { kind: 'send_email', payload: { messageId: 'x', to: INBOX, subject: 's', body: 'b' }, summary: 'raw', recipient: INBOX, channel: 'email', account: 'a', requestedBy: 'test', expiresAt: '2099-01-01T00:00:00Z' }), /suppression list/);
   assert.throws(() => addOutboundDraft(workspaceId, { threadId: received.thread!.id, body: 'raw draft' }), /suppression list/);
+});
+
+// --- Stub provider ----------------------------------------------------------------
+
+async function runStubPartnerships(workspaceId: string, projectId: string, key: string) {
+  createRun(workspaceId, { idempotencyKey: key, initialRole: 'partnerships', objective: 'Reach out to the AI Infra Summit sponsorship team.', projectId });
+  const lease = claimNextTask(`worker-${key}`);
+  assert.ok(lease && lease.assignedRole === 'partnerships');
+  await dispatchClaimedTask(lease, { repository: { completeAgentTask, failTask: () => undefined }, client: new StubModelClient(), now: NOW });
+  return readWorkspaceSnapshot(workspaceId).tasks.find(item => item.id === lease.id)!;
+}
+
+test('with the stub provider, outreach to a saved contact reaches Approvals as a labeled placeholder', async (t) => {
+  const { workspaceId, project } = setup(t);
+  const task = await runStubPartnerships(workspaceId, project.id, 'stub-outreach');
+  assert.equal(task.status, 'succeeded');
+  const [approval] = listApprovals(workspaceId, { projectId: project.id });
+  assert.ok(approval, 'the draft waits for a person');
+  assert.equal(approval.status, 'pending');
+  assert.equal(approval.recipient, INBOX);
+  assert.match(String(approval.payload.subject), /^Stub draft/);
+  assert.match(String(approval.payload.body), /placeholder from the stub model/i, 'the stub never passes its text off as real outreach');
+  assert.equal(database().prepare('SELECT COUNT(*) AS n FROM executions').get()!.n, 0, 'nothing ran');
+});
+
+test('with the stub provider and no saved contact, Partnerships finishes by saying what blocks it', async (t) => {
+  const { workspaceId, project, contact } = setup(t);
+  database().prepare('DELETE FROM contact_channels WHERE contact_id = ?').run(contact.id);
+  database().prepare('DELETE FROM contacts WHERE id = ?').run(contact.id);
+  const task = await runStubPartnerships(workspaceId, project.id, 'stub-blocked');
+  assert.equal(task.status, 'succeeded');
+  const result = task.result as { outcome?: { blockers?: string[] } };
+  assert.match(result.outcome?.blockers?.[0] ?? '', /no saved contact/i);
+  assert.equal(listApprovals(workspaceId, { projectId: project.id }).length, 0);
 });
