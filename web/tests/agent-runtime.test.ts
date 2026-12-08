@@ -651,3 +651,42 @@ test('no role is offered the research tool that only served the removed example 
     assert.ok(!getRoleDefinition(role).tools.some(item => item.name === 'readEventResearch'), role);
   }
 });
+
+test('a final result that runs long is cut to fit instead of discarding the finished task', async () => {
+  const captures = { completed: [] as unknown[], failures: [] as Array<{ error: string; retryable?: boolean }> };
+  const long = 'Budget line. '.repeat(60);
+  const client = scriptedClient([
+    response([toolUse('done', 'completeTask', {
+      ...finalInput, summary: 'S'.repeat(1_500), findings: [long, ...Array.from({ length: 12 }, (_, index) => `Finding ${index}`)], blockers: ['B'.repeat(600)],
+    })]),
+  ]);
+  await dispatchClaimedTask(claim('lead'), { repository: repositoryStub(captures), client });
+  assert.equal(captures.failures.length, 0);
+  const completion = captures.completed[0] as { result: { outcome: { summary: string; findings: string[]; blockers: string[] } } };
+  const outcome = completion.result.outcome;
+  assert.equal(outcome.summary.length, 1_200);
+  assert.equal(outcome.findings.length, 10, 'extra findings are dropped');
+  assert.equal(outcome.findings[0].length, 500);
+  assert.ok(outcome.findings[0].endsWith('…'), 'a cut sentence says it was cut');
+  assert.equal(outcome.blockers[0].length, 400);
+});
+
+test('a final result with a missing field or an unknown value is still rejected', async () => {
+  const failures: Array<{ error: string; retryable?: boolean }> = [];
+  const bad = { summary: 'Reviewed the work.', findings: [], confidence: 'certain', blockers: [], nextRecommendedAction: 'research' };
+  const client = scriptedClient([response([toolUse('done', 'completeTask', bad)]), response([toolUse('again', 'completeTask', bad)])]);
+  await assert.rejects(dispatchClaimedTask(claim('lead'), { repository: repositoryStub({ failures }), client }), /invalid final result after one correction/);
+});
+
+test('a tool input over a length bound is told the bound', async () => {
+  const requests: Array<{ messages: AnthropicMessage[]; tools: unknown[] }> = [];
+  const client = scriptedClient([
+    response([toolUse('long', 'createTask', { assignedRole: 'scout', objective: 'x'.repeat(5_000), opportunityId: null, opportunityCreateIndex: null, inputRefs: ['brief:1'] })]),
+    response([toolUse('done', 'completeTask', finalInput)]),
+  ], requests);
+  await dispatchClaimedTask(claim('lead'), { repository: repositoryStub({ completed: [] }), client });
+  const results = requests[1].messages.filter(message => message.role === 'user').flatMap(message => Array.isArray(message.content) ? message.content : []);
+  const refused = results.find(block => block.type === 'tool_result' && block.tool_use_id === 'long');
+  assert.ok(refused && refused.type === 'tool_result' && refused.is_error === true);
+  assert.match(String(refused.content), /input\.objective must be at most \d+ characters \(it has 5000\)/);
+});

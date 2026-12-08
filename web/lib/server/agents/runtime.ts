@@ -583,7 +583,7 @@ function validateSchema(schema: Record<string, unknown>, value: unknown, path = 
   }
   if (type === 'array') {
     if (!Array.isArray(value)) return `${path} must be an array`;
-    if (typeof schema.maxItems === 'number' && value.length > schema.maxItems) return `${path} has too many items`;
+    if (typeof schema.maxItems === 'number' && value.length > schema.maxItems) return `${path} has too many items (at most ${schema.maxItems})`;
     if (typeof schema.minItems === 'number' && value.length < schema.minItems) return `${path} needs at least ${schema.minItems} items`;
     if (object(schema.items)) for (let i = 0; i < value.length; i++) {
       const invalid = validateSchema(schema.items, value[i], `${path}[${i}]`);
@@ -592,7 +592,8 @@ function validateSchema(schema: Record<string, unknown>, value: unknown, path = 
     return null;
   }
   if (type === 'string') {
-    if (!string(value, typeof schema.maxLength === 'number' ? schema.maxLength : 10_000)) return `${path} must be a bounded string`;
+    const maxLength = typeof schema.maxLength === 'number' ? schema.maxLength : 10_000;
+    if (!string(value, maxLength)) return typeof value === 'string' ? `${path} must be at most ${maxLength} characters (it has ${value.length})` : `${path} must be a string`;
     if (typeof schema.minLength === 'number' && value.length < schema.minLength) return `${path} is too short`;
   } else if (type === 'integer') {
     if (!Number.isInteger(value)) return `${path} must be an integer`;
@@ -1321,6 +1322,29 @@ function validateFinalResult(value: unknown): FinalResult {
 
 function finalizerSpec(tools: AnthropicTool[]): AnthropicTool | undefined { return tools.find(item => item.name === 'completeTask'); }
 
+const clip = (text: string, max: number) => text.length <= max ? text : `${text.slice(0, max - 1).trimEnd()}…`;
+
+/**
+ * The final result is a short report on the task, not content. Text over its bound is cut to fit and extra
+ * list items are dropped, so a long sentence in a finding cannot discard the work the task already staged.
+ * Missing fields, wrong types and unknown values are still rejected.
+ */
+function fitFinalResult(schema: Record<string, unknown> | undefined, value: unknown): unknown {
+  if (!schema || !object(value) || !object(schema.properties)) return value;
+  const fitted: Record<string, unknown> = { ...value };
+  for (const [key, child] of Object.entries(schema.properties)) {
+    const current = fitted[key];
+    if (!object(child)) continue;
+    if (child.type === 'string' && typeof current === 'string' && typeof child.maxLength === 'number') fitted[key] = clip(current, child.maxLength);
+    if (child.type === 'array' && Array.isArray(current)) {
+      const itemMax = object(child.items) && typeof child.items.maxLength === 'number' ? child.items.maxLength : null;
+      fitted[key] = current.slice(0, typeof child.maxItems === 'number' ? child.maxItems : current.length)
+        .map(item => typeof item === 'string' && itemMax !== null ? clip(item, itemMax) : item);
+    }
+  }
+  return fitted;
+}
+
 function anthropicStrictSchema(schema: Record<string, unknown>): Record<string, unknown> {
   // Anthropic strict schemas omit validation keywords it does not compile; identical
   // bounds remain enforced locally by validateSchema before any tool runs.
@@ -1405,11 +1429,11 @@ async function runModel(
         return { ...outcome, content: outcome.content + note };
       },
       finish: input => {
-        const invalid = finalSchema ? validateSchema(finalSchema, input) : 'missing schema';
+        const invalid = finalSchema ? validateSchema(finalSchema, fitFinalResult(finalSchema, input)) : 'missing schema';
         return invalid ? `Invalid final result: ${invalid}. Call completeTask again. Use plain strings for every findings and blockers item; do not return objects or nested data.` : null;
       },
     });
-    return validateFinalResult(driven.final);
+    return validateFinalResult(fitFinalResult(finalSchema, driven.final));
   }
 
   for (let round = 0; round < MAX_MODEL_ROUNDS; round++) {
@@ -1418,7 +1442,8 @@ async function runModel(
     const finalBlock = toolUses.find(block => block.name === 'completeTask');
     if (finalBlock && toolUses.length === 1) {
       const finalSchema = finalizerSpec(definition.tools)?.input_schema;
-      const invalid = finalSchema ? validateSchema(finalSchema, finalBlock.input) : 'missing schema';
+      const finalInput = fitFinalResult(finalSchema, finalBlock.input);
+      const invalid = finalSchema ? validateSchema(finalSchema, finalInput) : 'missing schema';
       if (invalid) {
         if (finalResultRepairs >= 1) throw new Error(`The model returned an invalid final result after one correction: ${invalid}.`);
         finalResultRepairs += 1;
@@ -1429,7 +1454,7 @@ async function runModel(
         }] });
         continue;
       }
-      return validateFinalResult(finalBlock.input);
+      return validateFinalResult(finalInput);
     }
     if (!toolUses.length || response.stop_reason !== 'tool_use') {
       // A reply in prose instead of tool calls gets one reminder before the task fails.
