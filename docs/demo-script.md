@@ -12,14 +12,15 @@ The demo is a hybrid:
 1. In `web/.env.local`, set the model. Don't paste the key into chat or commit it:
 
    ```sh
-   AGENT_MODEL_PROVIDER=claude-agent-sdk
-   CLAUDE_SDK_USE_API_KEY=true
+   # AGENT_MODEL_PROVIDER and OPENROUTER_API_KEY commented out: either one takes over
    ANTHROPIC_API_KEY=...          # Julian's key
-   CLAUDE_SDK_MODEL=claude-sonnet-5-5
+   ANTHROPIC_WORKSPACE_ID=wrkspc_...
+   ANTHROPIC_MODEL=claude-sonnet-5-5
    EMAIL_PROVIDER=fake
+   GROWTHX_COURSE_MODE=true
    ```
 
-   Leave `GROWTHX_COURSE_MODE` unset (on), so approvals are simulated.
+   Course mode and the fake provider make every approval a simulation: nothing is sent.
 2. From `web/`, start the app and the worker in two terminals: `corepack pnpm dev` and `corepack pnpm worker`.
 3. Open `http://localhost:3010` and fill in the brief:
    - **Website:** your demo company.
@@ -107,6 +108,7 @@ The demo is a hybrid:
 | The Workflow agent says there isn't enough history | You uploaded only one file. Upload `1-past-campaigns.csv` too. |
 | The brief needs a person to review | That is the Review agent doing its job: say so and show the findings. |
 | The page looks broken | Use **Classic view** (top right) or restore `golden` and reload. |
+| You need a clean start | **Reset demo** (top right) stops the team and opens an empty brief form. |
 | Stuck on Promote / Launch | Known: `campaign_launched` never becomes true. Stop at the brief. |
 
 ## What is real and what is not
